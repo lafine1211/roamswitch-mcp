@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -217,6 +217,12 @@ public final class LinkFilterEngine {
         guard kind == "block" || kind == "warn" || kind == "notice" else { return nil }
         func optional(_ i: Int) -> String? { f.count > i && !f[i].isEmpty ? String(f[i]) : nil }
         return (kind, host, optional(3), optional(4))
+    }
+
+    /// The time of one `events.log` line (its first field, epoch seconds), or nil.
+    public static func parseEventEpoch(_ line: Substring) -> Date? {
+        guard let first = line.split(separator: "\t", omittingEmptySubsequences: false).first, let epoch = TimeInterval(first), epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: epoch)
     }
 
     private func recordEvent(_ kind: String, host: String, reason: VerdictReason?, sourceApp: String? = nil) {
@@ -449,17 +455,93 @@ public final class LinkFilterEngine {
 /// DNSLog, CEYE) make a victim connect to a unique name under one of these to prove an SSRF, XXE or RCE
 /// worked. A normal app has almost no reason to connect to them. Used for a notice only, never a block.
 /// The Linux list is the same: `roamswitch-core/src/callback_domains.rs`.
+///
+/// The list is the embedded baseline, or a newer signed one: the app downloads it (`LinkGuardManager`, the manifest's
+/// `callbackDomains`, Ed25519-verified), and the root helper verifies it again and publishes it to
+/// `linkfilter/callback_domains.json` (root-owned), which the system extension reads. The newer `mapVersion` wins; a file that
+/// is not valid (a bad name, too many names, no version) is ignored and the baseline stays.
 public enum CallbackDomains {
-    public static let apexes: [String] = [
+    public static let baselineVersion = "2026-11-25"
+    public static let baselineApexes: [String] = [
         "interact.sh", "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me",
-        "burpcollaborator.net", "oastify.com", "dnslog.cn", "ceye.io",
+        "burpcollaborator.net", "oastify.com", "dnslog.cn", "ceye.io", "requestrepo.com",
     ]
+    /// セキュリティテスターのクライアントが、結果を取りに来るために一日中問い合わせる 2 つの名前(Burp が
+    /// polling.oastify.com と polling.burpcollaborator.net を呼ぶ)。何かが攻撃された印ではないので、通知しない。
+    /// 完全一致だけを除く。`polling.` を前に付けた別の名前も、診断用サーバーに届くことがあるため。
+    public static let baselinePollingHosts: [String] = ["polling.oastify.com", "polling.burpcollaborator.net"]
+
+    public static let fileName = "callback_domains.json"
+    public static let maxApexes = 200
+    public static let maxFileBytes = 64 * 1024
+
+    public struct List: Equatable {
+        public var mapVersion: String
+        public var apexes: [String]
+        public var pollingHosts: [String]
+    }
+
+    public static let baseline = List(mapVersion: baselineVersion, apexes: baselineApexes, pollingHosts: baselinePollingHosts)
+
+    private static func validName(_ n: String) -> Bool {
+        n.count <= 253 && n.contains(".") && !n.hasPrefix(".") && !n.hasSuffix(".")
+            && n.range(of: #"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"#, options: .regularExpression) != nil
+    }
+
+    /// Parses a published list. nil when it is not valid: no version, no names, too many names, or a name that is not a host name.
+    public static func parse(_ data: Data) -> List? {
+        guard data.count <= maxFileBytes,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = (obj["mapVersion"] as? String)?.trimmingCharacters(in: .whitespaces), !version.isEmpty,
+              let rawApexes = obj["apexes"] as? [String], !rawApexes.isEmpty, rawApexes.count <= maxApexes else { return nil }
+        let rawPolling = (obj["pollingHosts"] as? [String]) ?? []
+        guard rawPolling.count <= maxApexes else { return nil }
+        let apexes = rawApexes.map { $0.lowercased() }
+        let polling = rawPolling.map { $0.lowercased() }
+        guard apexes.allSatisfy(validName), polling.allSatisfy(validName) else { return nil }
+        return List(mapVersion: version, apexes: apexes, pollingHosts: polling)
+    }
+
+    /// The list to use: the installed one when it is valid and at least as new as the baseline (`mapVersion` compared as text,
+    /// which orders the date-shaped versions), otherwise the baseline.
+    public static func choose(installed: Data?) -> List {
+        if let installed, let list = parse(installed), list.mapVersion >= baseline.mapVersion { return list }
+        return baseline
+    }
+
+    private static let lock = NSLock()
+    private static var cached: (at: Date, mtime: Date?, list: List)?
+    private static var directory = LinkFilterEngine.stateDir
+
+    /// The list in force. The published file is looked at again when its modification time changes (checked at most every 5 seconds).
+    public static var current: List {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        if let c = cached, now.timeIntervalSince(c.at) < 5 { return c.list }
+        let path = directory + "/" + fileName
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        if let c = cached, c.mtime == mtime { cached = (now, mtime, c.list); return c.list }
+        let list = choose(installed: mtime == nil ? nil : try? Data(contentsOf: URL(fileURLWithPath: path)))
+        cached = (now, mtime, list)
+        return list
+    }
+
+    /// For tests: read the published file from another folder and forget what was cached.
+    static func useDirectory(_ dir: String) {
+        lock.lock(); defer { lock.unlock() }
+        directory = dir
+        cached = nil
+    }
+
+    /// The apexes in force (kept for the callers that name them).
+    public static var apexes: [String] { current.apexes }
 
     /// True for an apex itself or any subdomain of it, on a label boundary (`toast.pro` does not match
     /// `oast.pro`). Case-insensitive; a trailing dot is ignored.
     public static func matches(_ rawHost: String) -> Bool {
         let host = LinkFilterEngine.normalizedHost(rawHost)
-        guard !host.isEmpty else { return false }
-        return apexes.contains { host == $0 || host.hasSuffix("." + $0) }
+        let list = current
+        guard !host.isEmpty, !list.pollingHosts.contains(host) else { return false }
+        return list.apexes.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 }

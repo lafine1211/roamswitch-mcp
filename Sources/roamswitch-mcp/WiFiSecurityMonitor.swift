@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -77,6 +77,35 @@ final class WiFiSecurityMonitor {
         // Associated, name withheld. The encryption is still readable; with it unknown, say nothing about it.
         let level: WiFiSecurityLevel = security == .unknown ? .notConnected : parseSecurityLevel(security)
         return WiFiInfo(ssid: nil, bssid: bssid, securityLevel: level, ssidWithheld: true)
+    }
+
+    // MARK: - link kind for the trusted-network identity
+
+    /// What the encryption of a Wi-Fi link means for `NetworkIdentity` (pure). A transition network (WPA2 and WPA3, or WPA and
+    /// WPA2) is read as the lower of its two: that is what a client may be on. `.unknown` is `unknown`, not `open`: a link whose
+    /// encryption was not read must not be taken for an unencrypted one here.
+    static func linkKind(of sec: CWSecurity) -> NetworkIdentity.LinkKind {
+        switch sec {
+        case .none: return .open
+        case .dynamicWEP: return .wep
+        case .wpaPersonal, .wpaPersonalMixed: return .wpa1
+        case .wpa2Personal, .personal, .wpa3Transition: return .wpa2
+        case .wpa3Personal: return .wpa3
+        case .wpaEnterprise, .wpaEnterpriseMixed, .wpa2Enterprise, .enterprise, .wpa3Enterprise: return .enterprise
+        case .unknown: return .unknown
+        @unknown default: return .unknown
+        }
+    }
+
+    /// The kind of link the Mac is on now. A Wi-Fi interface that reports a link gives its encryption; with no Wi-Fi link and a gateway
+    /// (the caller says there is one) the link is wired; a link that could not be read is `unknown`. Passive: reads CoreWLAN only.
+    func currentLinkKind(hasGateway: Bool) -> NetworkIdentity.LinkKind {
+        guard let interface = CWWiFiClient.shared().interface() else { return hasGateway ? .wired : .unknown }
+        let info = Self.classify(powerOn: interface.powerOn(), ssid: interface.ssid(), bssid: interface.bssid(),
+                                 rssi: interface.rssiValue(), security: interface.security())
+        if info.readingUnreliable { return .unknown }
+        if info.securityLevel == .notConnected { return hasGateway ? .wired : .unknown }
+        return Self.linkKind(of: interface.security())
     }
 
     private func parseSecurity(_ sec: CWSecurity) -> WiFiSecurityLevel {

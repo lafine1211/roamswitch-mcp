@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -17,6 +17,21 @@ public struct QuarantinedFile: Identifiable, Equatable {
     public let threatName: String
     public let quarantinedAt: Date
     public let fileSize: Int64
+    /// Which protection moved it here (nil: a record written before the source was kept).
+    public var source: QuarantineSource? = nil
+}
+
+/// The protection that moved a file into the vault. Kept in the record so the vault window can say which one found it
+/// and what "除外して復元" exempts the path from.
+public enum QuarantineSource: String, Codable, Equatable {
+    /// The pre-exec block, after the person pressed "隔離する" or "まとめて隔離する".
+    case execBlock
+    /// The web and mail download guard.
+    case download
+    /// A ClamAV scan (quick, folder, scheduled).
+    case clamScan
+    /// The scan of the development web folders (web rules).
+    case webRuleScan
 }
 
 /// Why the vault's record (`.metadata.json`) could not be read. The list is then empty because nothing was read,
@@ -96,6 +111,8 @@ final class QuarantineManager {
         let quarantinedAt: Date
         /// 隔離前のパーミッション(下位9bit)。復元時に戻す。古い記録には無い(nil → 0644)。
         var originalPermissions: Int? = nil
+        /// Which protection moved it (`QuarantineSource`). Older records have none.
+        var source: String? = nil
     }
 
     /// clamscan の検出行 `<path>: <Signature> FOUND` を分解する。パス自体に ": " が含まれ得るので、
@@ -130,7 +147,8 @@ final class QuarantineManager {
     /// `--move` already relocated it) is treated as already-quarantined,
     /// not a failure — there's nothing left to move.
     @discardableResult
-    func recordQuarantinedFiles(fromFoundLines lines: [String]) -> Set<String> {
+    func recordQuarantinedFiles(fromFoundLines lines: [String], source: QuarantineSource? = nil,
+                                origin: JournalOrigin = .auto) -> Set<String> {
         // nil: the record could not be read nor moved aside. The files are still moved and neutralized below, but
         // nothing is saved, so the earlier records are not written over.
         let loaded = loadMetadataForUpdate()
@@ -146,7 +164,7 @@ final class QuarantineManager {
             let originalFileName = (originalPath as NSString).lastPathComponent
 
             // 既に別の記録が使っている隔離名(=別ファイル)。同名の別ファイルを「隔離済み」と誤認しないために使う。
-            let journalID = journal?.begin(.quarantine, target: originalPath, origin: .auto, trigger: threatName)
+            let journalID = journal?.begin(.quarantine, target: originalPath, origin: origin, trigger: threatName)
             // Read back after the move: in the folder, and gone from where it was.
             func finishJournal(_ destination: String?) {
                 guard let journalID, let journal else { return }
@@ -213,7 +231,8 @@ final class QuarantineManager {
                 quarantinedFileName: actualQuarantinedName,
                 threatName: threatName,
                 quarantinedAt: Date(),
-                originalPermissions: originalPermissions
+                originalPermissions: originalPermissions,
+                source: source?.rawValue
             ))
         }
         if loaded != nil { saveMetadata(entries) }
@@ -244,7 +263,8 @@ final class QuarantineManager {
                 quarantinedPath: quarantinedPath,
                 threatName: entry.threatName,
                 quarantinedAt: entry.quarantinedAt,
-                fileSize: size ?? 0
+                fileSize: size ?? 0,
+                source: entry.source.flatMap(QuarantineSource.init(rawValue:))
             )
         }
         .sorted { $0.quarantinedAt > $1.quarantinedAt }

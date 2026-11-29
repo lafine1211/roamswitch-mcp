@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -249,7 +249,13 @@ enum MCPCompanion {
         /// `true` when part of the machine was not looked at, so that "no path" does not mean "safe".
         static func isIncomplete(_ report: [String: Any]) -> Bool {
             let uncollected = (report["uncollected_by_kind"] as? [String: Any]).map { !$0.isEmpty } ?? true
-            return uncollected || (report["privileged"] as? Bool) != true
+            return uncollected || (report["privileged"] as? Bool) != true || searchCutOff(report)
+        }
+
+        /// PathScope stopped its search at a bound (paths, length, steps or time): the paths listed are the ones found
+        /// before it stopped, and a choke point's count is a lower bound (`search.complete` in its report).
+        static func searchCutOff(_ report: [String: Any]) -> Bool {
+            ((report["search"] as? [String: Any])?["complete"] as? Bool) == false
         }
 
         private static func text(_ d: [String: Any], _ key: String, _ n: Int = 300) -> Any {
@@ -320,6 +326,9 @@ enum MCPCompanion {
                 why.append("PathScope ran without root, so what only root can see (for example files and databases that belong to root) was not looked at")
             }
             if !uncollected.isEmpty { why.append("some places could not be collected (\(uncollected.joined(separator: ", ")))") }
+            if searchCutOff(report) {
+                why.append("PathScope stopped its search at a bound (see search in the report), so the paths are the ones found before it stopped")
+            }
             let lead = pathCount == 0 ? "No path was found, but that does NOT mean the account is safe" : "More paths than the ones listed may exist"
             return "\(lead): \(why.joined(separator: "; "))."
         }

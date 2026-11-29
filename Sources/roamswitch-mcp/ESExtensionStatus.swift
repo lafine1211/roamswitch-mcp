@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -43,11 +43,7 @@ enum ESPurpose {
     /// With `ES_AUTH` the same watch is a part of `frozenGuard`; `frozenSignalWatch` names the client that has it in this build.
     static let frozenSignal = "frozenSignal"
     /// The client that delivers the frozen-signal watch's events (`signal` stream) in this build.
-    #if ES_AUTH
     static let frozenSignalWatch = frozenGuard
-    #else
-    static let frozenSignalWatch = frozenSignal
-    #endif
     /// NOTIFY_EXEC / FORK / EXIT: every process event, given to the purposes that subscribed (`ProcessEventPurpose`,
     /// `ESProcessEventRouter`). The process recorder (the exec recorder of the helper) is the first subscriber.
     static let processEvents = "processEvents"

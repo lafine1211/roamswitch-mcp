@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -395,11 +395,11 @@ enum ForensicCaptureManager {
     }
 
     private static func runLsofNetworkSnapshot() -> String? {
-        runAndCaptureOutput("/usr/sbin/lsof", ["-a", "-u", NSUserName(), "-i"])
+        runAndCaptureOutput("/usr/sbin/lsof", ["-n", "-P", "-a", "-u", NSUserName(), "-i"])
     }
 
     private static func runLsofForPID(_ pid: Int32) -> String? {
-        runAndCaptureOutput("/usr/sbin/lsof", ["-p", String(pid)])
+        runAndCaptureOutput("/usr/sbin/lsof", ["-n", "-P", "-p", String(pid)])
     }
 
     /// A program that does not answer in time (a stuck `lsof`) is ended with what it started and gives nothing, as one that

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -118,6 +118,21 @@ enum RansomwareSnapshotPolicy {
             .filter { $0.createdAt >= cutoff }
             .map { var r = $0; r.exists = presentIDs.contains($0.id); return r }
             .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Adds a new record at the front. `tmutil localsnapshot` names a snapshot by the second, so one taken in the
+    /// same second as another has the same id: the existing record is kept (it stands for the same snapshot, and
+    /// a detection or pre-damage record keeps its kind) and no second row is added.
+    static func inserting(_ record: RansomwareSnapshot, into records: [RansomwareSnapshot]) -> [RansomwareSnapshot] {
+        if records.contains(where: { $0.id == record.id }) {
+            return records.map { existing in
+                guard existing.id == record.id else { return existing }
+                var kept = existing
+                kept.exists = true
+                return kept
+            }
+        }
+        return [record] + records
     }
 
     // MARK: - Interval setting
@@ -245,6 +260,52 @@ enum RansomwareSnapshotPath {
             if !exists(candidate) { return candidate }
             i += 1
         }
+    }
+}
+
+/// Mounting a snapshot (`mount_apfs -s`) that is already mounted somewhere else fails with exit 75
+/// (`EX_TEMPFAIL`, "Resource busy"). The recovery window mounts the snapshot once for the file picker and the
+/// helper mounts it again to copy; if the first mount is still there the second one fails. Found on a real Mac
+/// (signed 2.2.6-test in a VM, 2026-11-25): the picker opened, and every extraction ended with
+/// `mount_apfs failed (75)` and 0 files. The helper now frees its own browse mounts before it mounts, and a busy
+/// result is tried again a few times; this holds the decision so that it can be tested without a real mount.
+enum RansomwareSnapshotMount {
+    /// `EX_TEMPFAIL` from `<sysexits.h>`.
+    static let busyExitCode: Int32 = 75
+    /// The first try and three more.
+    static let maxAttempts = 4
+    static let retryDelaySeconds: TimeInterval = 1.5
+
+    /// Whether `mount_apfs` said the snapshot is in use (exit 75, or the words in its output).
+    static func isBusy(code: Int32, output: String) -> Bool {
+        code == busyExitCode || output.localizedCaseInsensitiveContains("Resource busy")
+    }
+
+    /// Whether a failure text that the helper sent (`mount_apfs failed (75): ...`) is the busy case.
+    static func isBusyMessage(_ message: String) -> Bool {
+        guard message.hasPrefix("mount_apfs failed") else { return false }
+        return message.hasPrefix("mount_apfs failed (\(busyExitCode))") || message.localizedCaseInsensitiveContains("Resource busy")
+    }
+
+    /// Runs `attempt` until it succeeds, fails for another reason, or the tries are used up. Before each new try
+    /// after a busy result `release` frees the mounts the helper made itself, then `pause` waits.
+    /// Returns the last result.
+    static func mount(
+        attempt: () -> (Int32, String),
+        release: () -> Void,
+        pause: (TimeInterval) -> Void,
+        maxAttempts: Int = RansomwareSnapshotMount.maxAttempts,
+        delay: TimeInterval = RansomwareSnapshotMount.retryDelaySeconds
+    ) -> (Int32, String) {
+        var result = attempt()
+        var tries = 1
+        while result.0 != 0, isBusy(code: result.0, output: result.1), tries < max(1, maxAttempts) {
+            release()
+            pause(delay)
+            result = attempt()
+            tries += 1
+        }
+        return result
     }
 }
 

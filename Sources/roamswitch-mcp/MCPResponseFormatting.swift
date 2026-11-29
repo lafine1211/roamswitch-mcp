@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -510,6 +510,46 @@ public struct MCPRansomwareEntropyStatusPayload: Codable, Equatable, MCPUnreadab
     /// `unreadableMessage` (in the app's language) is present only then.
     public var unreadable: Bool = false
     public var unreadableMessage: String? = nil
+    /// The programs the person keeps out of the pause (read only: nothing here can change the list; it is edited in the app with
+    /// an administrator password).
+    public var userAllowlist: MCPRansomwareUserAllowlistPayload? = nil
+}
+
+/// The user's exclusion list for the ransomware guard (`RansomwareProgramAllowlist`, a root-owned file).
+public struct MCPRansomwareUserAllowlistPayload: Codable, Equatable {
+    public let count: Int
+    public let programs: [MCPRansomwareAllowedProgramPayload]
+    public let recentChanges: [MCPRansomwareAllowlistChangePayload]
+    /// true: the list file exists but cannot be trusted (unreadable, damaged, or not root-owned). Nothing is excluded while it is.
+    public let unreadable: Bool
+    public let note: String
+
+    static func make(_ read: RansomwareProgramAllowlist.Read) -> MCPRansomwareUserAllowlistPayload {
+        MCPRansomwareUserAllowlistPayload(
+            count: read.entries.count,
+            programs: read.entries.map { MCPRansomwareAllowedProgramPayload(path: $0.path, name: $0.name, kind: $0.kind, teamID: $0.teamID, signingID: $0.signingID, addedAt: $0.addedAt, addedBy: $0.addedBy) },
+            recentChanges: read.file.changes.suffix(20).map { MCPRansomwareAllowlistChangePayload(at: $0.at, action: $0.action, name: $0.name, path: $0.path, by: $0.by) },
+            unreadable: read.unreadable,
+            note: "A listed program is not paused when files it (or a program it started) wrote look encrypted. The detection, the Air-Gap, the notification and the history are unchanged. A program is matched by its real path and its signature (Team ID, or the code hash for an ad hoc signature), never by name; shells, interpreters, find, xargs and parallel cannot be listed. The list is written only by the root helper after an administrator password, and cannot be changed through MCP.")
+    }
+}
+
+public struct MCPRansomwareAllowedProgramPayload: Codable, Equatable {
+    public let path: String
+    public let name: String
+    public let kind: String
+    public let teamID: String?
+    public let signingID: String?
+    public let addedAt: String
+    public let addedBy: String
+}
+
+public struct MCPRansomwareAllowlistChangePayload: Codable, Equatable {
+    public let at: String
+    public let action: String
+    public let name: String
+    public let path: String
+    public let by: String
 }
 
 public struct MCPRansomwareEntropyAlertPayload: Codable, Equatable {
@@ -797,6 +837,11 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     public var liveStateDetail: String? = nil
     /// For a guard that reads a stream or a file: what its reader(s) have lost. Absent for the others.
     public var readers: [MCPReaderHealthPayload]? = nil
+    /// `ransomwareEntropyGuard` only: how many programs the person has on the exclusion list (not paused when files they wrote look
+    /// encrypted; the detection, notice and history stay). `userExclusionsUnreadable`: the list file cannot be trusted, so nothing is
+    /// excluded. Read only; the list is edited in the app with an administrator password.
+    public var userExclusionCount: Int? = nil
+    public var userExclusionsUnreadable: Bool? = nil
     /// For a guard that can use the Endpoint Security extension: `es` when the extension delivers what it watches (the program that
     /// did it is known at the moment it happened), `fallback` when the guard's own older way runs instead (a file-system notification, a timer,
     /// `lsof`). `esRouteReason` is the extension's reason code (`es_not_approved`, `es_fda`, ...) when it is the fallback because of it. Absent from older builds.
@@ -834,7 +879,8 @@ public struct MCPReaderHealthPayload: Codable, Equatable {
     /// than it keeps, a walk that stopped at its folder limit). nil where the guard has no such limit.
     public var scopeLimited: Bool? = nil
     /// Why the last read of a log query delivered only part of the window (`timeout`, `output_cap`, `exit_error`), and when
-    /// (`readLimitedAt`); nil when it was whole. The scheduled log audit only.
+    /// (`readLimitedAt`); nil when it was whole. The scheduled log audit, and `es_extension_old` for the pre-exec block's
+    /// notice log (an extension of an earlier build runs: denials trimmed away while the app was not running cannot be ruled out).
     public var readLimited: String? = nil
     public var readLimitedAt: String? = nil
     /// Examples of what the last scan could not examine, with the reason for each (`permission_denied`, `not_permitted`,
@@ -1553,15 +1599,17 @@ public enum MCPResponseFormatting {
         guards.append(entry("dnsThreatGuard", dnsThreatGuardKey, defaultWhenUnset: true))
         guards.append(entry("runtimeThreatContainment", runtimeThreatContainmentKey, defaultWhenUnset: false))
         guards.append(entry("ransomwareCanaryGuard", ransomwareCanaryGuardKey, defaultWhenUnset: false))
-        guards.append(entry("ransomwareEntropyGuard", ransomwareEntropyGuardKey, defaultWhenUnset: false))
+        var entropyEntry = entry("ransomwareEntropyGuard", ransomwareEntropyGuardKey, defaultWhenUnset: false)
+        let userExclusions = RansomwareProgramAllowlist.read()
+        entropyEntry.userExclusionCount = userExclusions.entries.count
+        entropyEntry.userExclusionsUnreadable = userExclusions.unreadable
+        guards.append(entropyEntry)
         guards.append(entry("credentialHoneytokenGuard", credentialHoneytokenGuardKey, defaultWhenUnset: false))
         guards.append(entry("browserCredentialWatchGuard", browserCredentialWatchGuardKey, defaultWhenUnset: false))
         guards.append(entry("credentialFileWatchGuard", credentialFileWatchGuardKey, defaultWhenUnset: false))
         guards.append(entry("logTamperWatchGuard", logTamperWatchGuardKey, defaultWhenUnset: false))
         guards.append(entry("reverseShellWatch", reverseShellWatchKey, defaultWhenUnset: false))
-        #if ES_AUTH
         guards.append(entry("preExecBlock", preExecBlockKey, defaultWhenUnset: false))
-        #endif
         guards.append(entry("esAccountWatch", esAccountWatchKey, defaultWhenUnset: false))
         guards.append(entry("esInjectionWatch", esInjectionWatchKey, defaultWhenUnset: false))
         guards.append(entry("esQuarantineWatch", esQuarantineWatchKey, defaultWhenUnset: false))
@@ -1653,7 +1701,6 @@ public enum MCPResponseFormatting {
                 out.liveStateReason = SecureDNSReach.reasonCode
                 out.liveStateDetail = SecureDNSReach.detail(provider: reach.provider)
             }
-            #if ES_AUTH
             // The pre-exec block is the Endpoint Security extension: with the switch on but the extension not approved, not
             // allowed Full Disk Access or not running, nothing is stopped, whatever the switch says.
             if g.key == "preExecBlock", g.enabledInSettings, out.liveState == "on",
@@ -1661,7 +1708,6 @@ public enum MCPResponseFormatting {
                 out.liveState = "off"
                 out.liveStateReason = enforcement.reasonCode
             }
-            #endif
             // Which way the guard sees the change it watches: through the Endpoint Security extension ("es") or by its own older way
             // ("fallback", with the extension's reason). Two guards have no older way (real credential files, log and history tampering):
             // without the extension they see nothing, whatever the switch says.
@@ -1801,6 +1847,11 @@ public enum MCPResponseFormatting {
         case "cascade_decoy_deployed": return loc("追加のおとりを配置")
         case "air_gap_failed": return loc("ネットワーク全遮断 (Air-Gap) に失敗")
         case "air_gap_recommended": return loc("ネットワーク全遮断 (Air-Gap) を推奨（自動の対応の上限）")
+        // A ransomware detection while already isolated, and a pause the helper did not do or confirm (were shown as the token).
+        case "process_paused": return loc("書き込んだプロセスを一時停止")
+        case "process_pause_failed": return loc("プロセスの一時停止に失敗")
+        case "process_pause_unconfirmed": return loc("プロセスの一時停止を確かめられなかった")
+        case "not_counted_user_allowlist": return loc("除外プログラムの書き込みのため数えなかった")
         default: return action
         }
     }
@@ -2292,6 +2343,8 @@ enum VerifyFindingDiscipline {
         case "trust_anchors": return loc("会社が配布した証明書や、開発用の証明書(mkcert など)を意図して信頼している場合は、この状態は設定どおりです。")
         case "overlay_exposure": return loc("tailnetに入っている端末がすべて自分のもので、tailnetのアクセス制御(ACL)で接続元を限っているなら、実際に届く相手は限られます。この確認はACLを読みません。ngrokやcloudflaredは、公開する先が決まった用途に限っているなら、リスクは小さくなります。")
         case "snmp_exposure": return loc("SNMPを自分で使っていて、コミュニティ名を初期値のまま、信頼できる管理ネットワークの中だけで使っているなら、実際に届く相手は限られます。snmpd が停止中なら、今は誰にも届きません。")
+        case "container_image_map": return loc("Alpine のイメージを検査しないなら、地図は要らず、無いままでも何も変わりません。設定したばかりの Mac なら、次の週 1 回の更新で地図が入ります。")
+        case "trusted_network_identity": return loc("ゲートウェイが自分の知っている機器(固定の家庭用ルーターなど)で、同じ MAC を名乗る別のネットワークが現れる心配が小さいなら、リンクが未記録でも実際の危険は小さいです。登録し直すかどうかは任意です。")
         case "agent_credential_files": return loc("同期フォルダやgit管理下に見えても、そのファイルを同期や追跡の対象から外している場合は、実際には外に出ていません。RoamSwitchは、その除外設定までは確認しません。")
         default: return nil
         }
@@ -2323,6 +2376,8 @@ enum VerifyFindingDiscipline {
         case "trust_anchors": return loc("ログインやAPIキーを含む通信を、カフェなど他人が管理するネットワークで行うなら、重大になります。信頼している証明書をすべて把握しているなら、下がります。")
         case "overlay_exposure": return loc("tailnetに他人の端末や、インターネットに公開したサーバーが入っているなら、重大になります。tailnetが自分の端末だけで、受信遮断を入れれば、解消します。")
         case "snmp_exposure": return loc("snmpd が待ち受け中で、インターネットや共有のLANから届くなら、重大になります。snmpd が停止中のままなら、下がります。書き込み(rwcommunity)が開いているなら、設定を変えられるので、重大になります。")
+        case "container_image_map": return loc("Alpine のイメージを、配備してよいかの判断にこの検査で使っているなら、重大になります。「調べていない」が「問題なし」に読まれやすいためです。この Mac で Alpine のイメージを動かしていないなら、下がります。")
+        case "trusted_network_identity": return loc("誰でも参加できるネットワーク(共有オフィスなど)を、信頼(オープン)で登録しているなら、重大になります。有線で、自分だけが接続できるなら、下がります。")
         case "agent_credential_files": return loc("ファイルが他のユーザーに読める権限や、公開されうる同期・git管理下にあるなら、重大になります。所有者だけが読める権限で、手元のディスクにだけあるなら、解消します。")
         default: return nil
         }

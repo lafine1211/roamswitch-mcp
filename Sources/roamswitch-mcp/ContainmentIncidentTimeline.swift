@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -442,7 +442,8 @@ public enum ContainmentIncidentTimeline {
         actionTaken: String,
         parentEventID: UUID? = nil,
         evidenceRefs: [ContainmentEvidenceRef] = [],
-        summaryCode: ContainmentSummaryCode? = nil
+        summaryCode: ContainmentSummaryCode? = nil,
+        forward: Bool = true
     ) -> UUID {
         var event = ContainmentIncidentEvent(
             source: source,
@@ -469,7 +470,7 @@ public enum ContainmentIncidentTimeline {
             }
             saveAll(events)
         }
-        recordObserver?(event)
+        if forward { recordObserver?(event) }
         changeHook?()
         return event.id
     }
@@ -694,6 +695,22 @@ public enum ContainmentSummaryText {
         if let window { args["window"] = String(format: "%.2f", window) }
         return ContainmentSummaryCode("ransomware.entropy_files", args)
     }
+    /// The slow rule of the entropy guard: `files` made unreadable by one writer within `windowSecs` seconds.
+    public static func entropySlow(files: Int, windowSecs: Int) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("ransomware.entropy_slow", ["files": String(files), "window": String(windowSecs)])
+    }
+    /// The set-evidence rule (enforce): `files` of the protected folder `root` lost their original content and now look encrypted; `k` is the count that makes a detection.
+    /// `stopped`: a running program that wrote them was found and paused; false when none could be named (the network is isolated, nothing is paused).
+    public static func setEvidence(files: Int, windowSecs: Int, root: String, k: Int, stopped: Bool = true) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("ransomware.set_evidence", ["files": String(files), "window": String(windowSecs), "root": root, "k": String(k), "stopped": stopped ? "1" : "0"])
+    }
+    /// The set-evidence rule (enforce) in a build whose ransomware rules stop no process: the network is isolated and the
+    /// program that wrote the files keeps running ("stopped": "2").
+    public static func setEvidenceNotStopped(files: Int, windowSecs: Int, root: String, k: Int) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("ransomware.set_evidence", ["files": String(files), "window": String(windowSecs), "root": root, "k": String(k), "stopped": "2"])
+    }
+    /// The record a ransomware detection leaves in a build whose ransomware rules stop no process.
+    public static let noFreezeNoteKey = "この版では、ランサムウェアの規則はプロセスを止めません(Air-Gap で通信を止めました)。"
     public enum ClickFixPattern: String { case known, base64Osascript = "base64_osascript", base64PipeShell = "base64_pipe_shell",
                                               base64ShellRun = "base64_shell_run" }
     /// `name`: the signature name, for `.known` only.
@@ -711,11 +728,90 @@ public enum ContainmentSummaryText {
         return ContainmentSummaryCode("fim.baseline_accepted", args)
     }
 
+    // MARK: Who was paused for an entropy detection
+
+    /// What the entropy guard paused, added to `entropyBurst` / `entropySlow` (`withPause`). `pause` is `loop` (the parent that started
+    /// the tool once per file: `parent`, `parent_pid`, `tool`, `host` when known), `ended` (the writer, `writer` and `writer_pid`, had
+    /// ended by the time of the detection; `why` is `no_parent`, or why its parent `parent` / `parent_pid` is never paused) or
+    /// `unknown` (no writer was named). Absent when the writer itself was paused, and on records from before it existed.
+    /// `c` with the note that this build's ransomware rules stop no process (`noFreezeNoteKey`).
+    public static func addingNoFreeze(_ c: ContainmentSummaryCode) -> ContainmentSummaryCode {
+        ContainmentSummaryCode(c.code, c.args.merging(["no_freeze": "1"]) { _, new in new })
+    }
+
+    public static func addingPause(_ c: ContainmentSummaryCode, _ pause: [String: String]) -> ContainmentSummaryCode {
+        ContainmentSummaryCode(c.code, c.args.merging(pause) { _, new in new })
+    }
+
+    /// The sentence of `loop` in the notice and the window (its resume line is the notice's own).
+    public static let loopPausedKey = "%1$@ を 1 ファイルごとに起動していた %2$@ (PID %3$d) を一時停止しました。%1$@ は 1 ファイルを書くたびに終わるため、起動している側を止めています。"
+    public static let loopInSessionKey = "このプロセスは %@ の中で動いています。再開するまで、その画面には入力できません。再開すれば、そのまま使えます。"
+    static let pausedResumeKey = "一時停止したプロセス (PID %d) は、隔離を解除しても停止したままです。原因なら、メニューの「復旧とアンインストール」→「一時停止中のプロセスを確認…」の「すべて終了」で終了してください(ターミナルなら sudo kill -TERM %d。-KILL は、一時停止を守る仕組みが断ります)。誤検知なら、同じ画面の「すべて再開」で再開できます。"
+    static let endedWriterKey = "書き込んだ %1$@ (PID %2$@) は、検知の時点ですでに終わっていたため、一時停止できるプロセスはありませんでした。"
+    static let unknownWriterKey = "書き込んだプログラムを拡張機能が特定できなかったため、一時停止したプロセスはありません。"
+    static let noParentKey = "それを起動した親のプロセスも、すでに終わっていたか見つからなかったため、止めていません。"
+    static let notPausedActionKey = "通信は隔離しましたが、書き込むプロセスが動いている間は、この Mac の中のファイルの書き換えは止まりません。アクティビティモニタで、心当たりのないプロセスやスクリプトが動いていないか確かめ、あれば終了してください。影響を受けた可能性のあるファイルは、緊急画面で確認できます。安全を確認できたら、メニューバーの「Air-Gap隔離を解除する」で解除してください。"
+    /// Why the writer's parent was not paused (`ESBurstEvaluator.LoopFreezeRefusal`), by the value of `why`.
+    static let parentRefusedKeys: [String: String] = [
+        "system_first": "起動した親は macOS の最初のプロセス %1$@ (PID %2$@) で、止めるとシステム全体が止まるため、止めていません。",
+        "own_product": "起動した親は RoamSwitch 自身の %1$@ (PID %2$@) のため、止めていません。",
+        "background_service": "起動した親はシステムのバックグラウンドサービス %1$@ (PID %2$@) のため、止めていません。",
+        "system_location": "起動した親は macOS に含まれるプログラム %1$@ (PID %2$@) のため、止めていません。",
+        "session_host": "起動した親はターミナルや ssh の接続を受け持つ %1$@ (PID %2$@) で、止めるとその画面や接続を操作できなくなるため、止めていません。",
+        "apple_signed": "起動した親は Apple が署名したプログラム %1$@ (PID %2$@) のため、止めていません。",
+        "allowlisted_app": "起動した親は、大量の書き込みをすることが知られている署名済みのアプリ %1$@ (PID %2$@) のため、止めていません。",
+    ]
+
+    /// The sentences of `pause` (see `addingPause`) after `base`. `forNotice`: the notice writes the `loop` sentence and the resume line
+    /// itself (`loopPauseNote`, `containmentAlertBody`), so only `ended` and `unknown` are added there.
+    public static func withPause(_ base: String, _ a: [String: String], _ lang: String, forNotice: Bool = false) -> String {
+        guard let extra = pauseText(a, lang, forNotice: forNotice) else { return base }
+        return base + "\n" + extra
+    }
+
+    /// What goes between two sentences joined into one line: nothing in Japanese and Chinese (their sentences end in "。" and run on),
+    /// a space in the others.
+    public static func sentenceSeparator(_ lang: String) -> String {
+        lang.hasPrefix("ja") || lang.hasPrefix("zh") ? "" : " "
+    }
+
+    static func pauseText(_ a: [String: String], _ lang: String, forNotice: Bool) -> String? {
+        let sep = sentenceSeparator(lang)
+        switch a["pause"] {
+        case "loop":
+            guard !forNotice, let parent = a["parent"], let pid = a["parent_pid"].flatMap(Int32.init), let tool = a["tool"] else { return nil }
+            var text = String(format: loc(loopPausedKey, localeCode: lang), tool, parent, pid)
+            if let host = a["host"] { text += sep + String(format: loc(loopInSessionKey, localeCode: lang), host) }
+            return text + sep + String(format: loc(pausedResumeKey, localeCode: lang), pid, pid)
+        case "ended":
+            guard let writer = a["writer"], let pid = a["writer_pid"] else { return nil }
+            var parts = [String(format: loc(endedWriterKey, localeCode: lang), writer, pid)]
+            if let key = a["why"].flatMap({ parentRefusedKeys[$0] }), let parent = a["parent"], let ppid = a["parent_pid"] {
+                parts.append(String(format: loc(key, localeCode: lang), parent, ppid))
+            } else {
+                parts.append(loc(noParentKey, localeCode: lang))
+            }
+            parts.append(loc(notPausedActionKey, localeCode: lang))
+            return parts.joined(separator: sep)
+        case "unknown":
+            return loc(unknownWriterKey, localeCode: lang) + sep + loc(notPausedActionKey, localeCode: lang)
+        default:
+            return nil
+        }
+    }
+
     // MARK: Writing the sentence
 
     /// `localeCode`: the language to write in (one of `AppLanguage`'s raw values); the shown one when left out.
     public static func text(for c: ContainmentSummaryCode, localeCode: String? = nil) -> String? {
         let lang = localeCode ?? AppLanguage.activeLocaleCode
+        // A ransomware detection of a build that stops no process for it: the sentence, then that note.
+        if c.args["no_freeze"] == "1" {
+            var rest = c.args
+            rest["no_freeze"] = nil
+            guard let base = text(for: ContainmentSummaryCode(c.code, rest), localeCode: lang) else { return nil }
+            return base + sentenceSeparator(lang) + loc(noFreezeNoteKey, localeCode: lang)
+        }
         let a = c.args
         func f(_ key: String, _ names: [String]) -> String? {
             var values: [CVarArg] = []
@@ -765,14 +861,30 @@ public enum ContainmentSummaryText {
             guard let files = a["files"].flatMap(Int.init) else { return nil }
             let average = a["average"].flatMap(Double.init)
             let window = a["window"].flatMap(Double.init)
+            let base: String
             switch (average, window) {
             case (let average?, let window?):
-                return locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(全体で判定したファイルの平均エントロピー %.2f、一部分だけで判定したファイルの最も高い窓 %.2f)", localeCode: lang, files, average, window)
+                base = locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(全体で判定したファイルの平均エントロピー %.2f、一部分だけで判定したファイルの最も高い窓 %.2f)", localeCode: lang, files, average, window)
             case (nil, let window?):
-                return locFormat("%d件のファイルで、一部分が高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(最も高い窓のエントロピー %.2f)", localeCode: lang, files, window)
+                base = locFormat("%d件のファイルで、一部分が高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(最も高い窓のエントロピー %.2f)", localeCode: lang, files, window)
             case (let average, nil):
-                return locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(平均エントロピー %.2f)", localeCode: lang, files, average ?? 0.0)
+                base = locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(平均エントロピー %.2f)", localeCode: lang, files, average ?? 0.0)
             }
+            return withPause(base, a, lang)
+        case "ransomware.set_evidence":
+            guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init), let root = a["root"], let k = a["k"].flatMap(Int.init) else { return nil }
+            // Positional: the window and the threshold are not counts of files to group; the folder is a name.
+            if a["stopped"] == "2" {
+                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、通信を隔離しました。書き込んだプログラムは止めていません(この版では、ランサムウェアの規則はプロセスを止めません)。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
+            }
+            if a["stopped"] == "0" {
+                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達しましたが、書き込んだプログラムは特定できなかったため、止めたプログラムはありません。通信を隔離しました。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
+            }
+            return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、書き込んだプログラムを止めました。心当たりがなければ、そのままにして、通知の案内に従ってください。正当な作業なら、再開の手順で再開できます", localeCode: lang), files, window, root, k)
+        case "ransomware.entropy_slow":
+            guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init) else { return nil }
+            // Positional: the window is a length of time, not a count of files ("300", not a grouped figure).
+            return withPause(String(format: loc("ゆっくりした暗号化を検知しました。1つのプログラムが、%2$d秒の間に、%1$d件のファイルを書き換えて、高エントロピー(暗号化済みの疑いがある)にしました", localeCode: lang), files, window), a, lang)
         case "clickfix.pattern":
             switch a["pattern"].flatMap(ClickFixPattern.init(rawValue:)) {
             case .known: return f("既知の不審コマンドパターン(%@)", ["name"])

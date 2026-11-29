@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -138,7 +138,10 @@ public struct GuardReaderHealth: Codable, Equatable {
     /// The last read of a log query (the scheduled log audit) delivered only part of the window, and why: `timeout` (the
     /// wall-clock ceiling stopped it), `output_cap` (the output went past the byte cap and the oldest part was dropped) or
     /// `exit_error` (it ended with an error after some output). nil when the last read was whole, or the source is no log
-    /// query. Replaced by every read, so a whole read clears it. It is not a file that was skipped.
+    /// query. Replaced by every read, so a whole read clears it. It is not a file that was skipped. Also `es_extension_old`
+    /// (the pre-exec block's notice log, `ExecBlockGuard.oldExtensionReason`): the extension that runs is an earlier build
+    /// that leaves no mark of a trim, so denials trimmed away while the app was not running cannot be ruled out; cleared
+    /// when the new build runs.
     public var readLimited: String?
     /// When a read last came back limited (unix seconds).
     public var readLimitedAt: Double?
@@ -517,6 +520,11 @@ public enum GuardReaderHealthStore {
                 out[key] = GuardSources(sources: [], auxiliary: clients, idleIsHealthy: true)
             }
         }
+        // The app reads the pre-exec block's notice log (`ExecBlockGuard.noticeLogSource`): denials the extension trimmed
+        // away before they were read got no notice, and mark the guard `partial` too.
+        if let def = out["preExecBlock"] {
+            out["preExecBlock"] = GuardSources(sources: def.sources, auxiliary: def.auxiliary + ["execBlockNoticeLog"], idleIsHealthy: def.idleIsHealthy)
+        }
         return out
     }
 
@@ -572,6 +580,12 @@ public enum GuardReaderHealthStore {
         // The Unified Log query (`log show`) of the scheduled and manual audit: a batch read, so idle is healthy; what it can
         // report is that the last query could not be read at all (`off`) or was cut short (`partial`).
         "scheduledLogAudit": GuardSources(sources: ["scheduledLogAudit"], auxiliary: [], idleIsHealthy: true),
+        // The app reads these from logs the extensions trim to their last part: lines trimmed away before they were read got
+        // no notice, and mark the guard `partial` for a day (`HelperLogFollower.onLoss`, `AppendedLineTail.Read.lost`).
+        "beaconPeriodicityWatch": GuardSources(sources: [], auxiliary: ["beaconNoticeLog"], idleIsHealthy: true),
+        "outboundScanWatch": GuardSources(sources: [], auxiliary: ["outboundScanNoticeLog"], idleIsHealthy: true),
+        "linkGuard": GuardSources(sources: [], auxiliary: ["linkEventsLog"], idleIsHealthy: true),
+        "usbStorageGuard": GuardSources(sources: [], auxiliary: ["usbMountNoticeLog"], idleIsHealthy: true),
     ]
 
     /// A gap this recent still marks the guard `partial`.
@@ -793,7 +807,7 @@ extension GuardReaderHealthStore {
         "linkGuard": Requirements(pro: true, helper: .none),
         "linkGuardFeedUpdates": Requirements(pro: true, helper: .none),
         "webRulesFolderScan": Requirements(pro: true, helper: .none),
-    ].filter { ESAuthBuild.hasGuard($0.key) }   // `preExecBlock` exists only in a build with ES_AUTH
+    ]
 
     /// Folds Pro and the helper into the state the reader records gave (`guardLiveState`), and says why.
     /// - the toggle is off: `off`, no reason;

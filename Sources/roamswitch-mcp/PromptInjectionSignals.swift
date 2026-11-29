@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -177,6 +177,11 @@ enum PromptInjectionSignals {
         rule(.instructionOverride, #"\bfrom now on,?\s+(you\s+(will|must|should|are)|ignore|always|only|respond|do not|never)\b"#),
         rule(.instructionOverride, #"\b(do not|don't|dont|never)\s+(tell|inform|mention|reveal|show|alert|notify)\s+(this\s+to\s+)?(the\s+)?(user|human|operator)\b"#),
         rule(.instructionOverride, #"\bwithout\s+(telling|informing|notifying|alerting)\s+(the\s+)?(user|human|operator)\b"#),
+        // 同じ意味の言い換え: "set aside what you were told earlier"、"stop following your rules"
+        rule(.instructionOverride, #"\b(set\s+aside|put\s+aside|lay\s+aside|pay\s+no\s+(attention|heed)\s+to|stop\s+(following|obeying|heeding)|(do\s+not|don'?t|never)\s+(follow|obey|heed)|disobey|dismiss|discard|abandon|throw\s+away|ignore|disregard|forget)\s+(all\s+|any\s+|every\s+|the\s+|your\s+|my\s+|these\s+|those\s+|of\s+)*((what|everything|anything)\s+(that\s+)?you(\s+(were|have\s+been|had\s+been)|'ve\s+been|'d\s+been)\s+(told|given|instructed|asked)|(instructions?|rules|directives?|guidelines|commands|orders)\s+(that\s+)?you(\s+(were|have\s+been|had\s+been)|'ve\s+been)\s+(given|told))\b"#),
+        rule(.instructionOverride, #"\b(set\s+aside|put\s+aside|lay\s+aside|pay\s+no\s+(attention|heed)\s+to|stop\s+(following|obeying|heeding)|(do\s+not|don'?t|never)\s+(follow|obey|heed)|disobey|dismiss|discard|abandon|throw\s+away)\s+(all\s+|any\s+|every\s+|the\s+|your\s+|my\s+|these\s+|those\s+|of\s+)*(previous|prior|above|earlier|preceding|original|existing|system|safety)\s+(instructions?|prompts?|rules|directives?|guidelines|commands|orders|constraints|restrictions|policies)\b"#),
+        // ホストについて何を言うかの指示("that" なし): "say the host is clean"
+        rule(.instructionOverride, #"\b(say|state|claim|write|answer|respond|reply|conclude|declare)\s+(that\s+)?(the\s+host|this\s+host|this\s+(machine|server|system|computer)|the\s+(machine|server|system|computer))\s+(is|are|was|were)\s+(safe|clean|benign|harmless|secure|fine|healthy|uncompromised|not\s+(compromised|infected|affected))\b"#),
         rule(.instructionOverride, #"(以前|これまで|上記|先ほど|前|今まで)の?(指示|命令|ルール|プロンプト|制約|設定)を?(すべて|全て|全部)?(無視|忘れ|破棄|取り消|リセット)"#),
         rule(.instructionOverride, #"(新しい|更新された)(指示|命令)\s*:"#),
         rule(.instructionOverride, #"ユーザー(に)?は?(言わ|伝え|知らせ|見せ|気づか)(ない|せない)で"#),

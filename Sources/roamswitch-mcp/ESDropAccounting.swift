@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -13,6 +13,9 @@ import Foundation
 // What is read, per client of the extension:
 //  - `droppedEvents`: events the kernel dropped for the client (a gap in `seq_num`). A loss of that many events and one gap.
 //  - `<stream>.droppedQueueFull`: lines the extension's writer dropped because its queue was full. A loss of that many.
+//    The pre-exec block's `lateCheck.droppedQueueFull` is read the same way: programs allowed at once under overload that
+//    did not fit on the queue examined after the answer, so they were never examined (`ExecLateCheckQueue`). So are
+//    `lateCheck.unreadable` and `lateUnreadable.giveUp`: programs that ran and whose file was gone before the late look.
 //  - `<stream>.writeErrors`: writes that failed, each losing a batch of unknown size. A gap, no count.
 //  - `muteOverflow` (the narrow clients): more paths than the kernel takes, so some were left out. Part of what the guards should
 //    watch is not delivered: `scopeLimited`. `muteRefused` (a `contains` pattern with no coarse prefix) is not read: the guards
@@ -33,6 +36,10 @@ struct ESClientCounters: Equatable, Codable {
     var muteRefused: UInt64 = 0
     var muteOverflow: UInt64 = 0
 
+    /// The pre-exec block's programs that ran and could not be examined after the answer, because the file was deleted or
+    /// replaced first (from the overload queue, and after the give-up timer answered): a loss of that many, like a full queue.
+    static let notExaminedKeys: Set<String> = ["lateCheck.unreadable", "lateUnreadable.giveUp"]
+
     init() {}
 
     init(_ c: ESClientStatus) {
@@ -41,7 +48,7 @@ struct ESClientCounters: Equatable, Codable {
         muteRefused = c.extra["muteRefused"] ?? 0
         muteOverflow = c.extra["muteOverflow"] ?? 0
         for (k, v) in c.extra {
-            if k.hasSuffix(".droppedQueueFull") { droppedQueueFull &+= v }
+            if k.hasSuffix(".droppedQueueFull") || Self.notExaminedKeys.contains(k) { droppedQueueFull &+= v }
             else if k.hasSuffix(".writeErrors") { writeErrors &+= v }
         }
     }
@@ -69,6 +76,7 @@ enum ESDropAccounting {
         ESPurpose.pathWatchBroad: "esClientPathBroad",
         ESPurpose.pathWatchNarrow: "esClientPathNarrow",
         ESPurpose.pathWatchClose: "esClientPathClose",
+        ESPurpose.execBlock: "esClientExecBlock",
     ]
 
     /// The loss between two readings. `previousPID` is the extension process the previous reading came from.
@@ -109,6 +117,8 @@ enum ESDropAccounting {
         for g in ["execRecorder", "reverseShellWatch", "dockerEventGuard", "webWorkerCrashWatch"] {
             t[g] = (t[g] ?? []) + ["esClientProcessEvents"]
         }
+        // The pre-exec block's own client: a program that was neither examined in time nor afterwards marks it `partial`.
+        t["preExecBlock"] = ["esClientExecBlock"]
         return t
     }()
 }

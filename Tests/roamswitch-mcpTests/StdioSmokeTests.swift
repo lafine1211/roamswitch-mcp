@@ -75,6 +75,7 @@ final class StdioSmokeTests: XCTestCase {
                         "run_package_cve_scan", "run_package_cve_scan_languages",
                         "run_package_lifecycle_script_scan", "run_npm_audit_signatures",
                         "run_typosquat_scan", "run_dependency_source_scan", "get_detection_coverage",
+                        "run_container_version_check", "run_container_image_scan",
                         "audit_secrets", "audit_security_logs", "get_quarantine_status",
                         "get_canary_status", "get_ransomware_recovery_snapshots", "get_port_anomaly_incidents",
                         "get_runtime_threat_status", "get_notification_history",

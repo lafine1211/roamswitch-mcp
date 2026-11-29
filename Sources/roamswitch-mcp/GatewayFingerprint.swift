@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -19,6 +19,16 @@ enum GatewayFingerprint {
 
     /// Physical link interfaces to probe for a DHCP router, in priority order.
     private static let physicalIfaces = (0..<8).map { "en\($0)" }
+
+    /// The interface the default route leaves through (`route -n get default`, read-only), for the fingerprint's signals.
+    static func currentGatewayInterface() -> String? {
+        guard let out = runShell("/sbin/route", ["-n", "get", "default"]) else { return nil }
+        for line in out.split(separator: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("interface:") { return t.dropFirst("interface:".count).trimmingCharacters(in: .whitespaces) }
+        }
+        return nil
+    }
 
     static func currentGatewayIPAddress() -> String? {
         // Primary source: the DHCP-assigned router on a physical interface

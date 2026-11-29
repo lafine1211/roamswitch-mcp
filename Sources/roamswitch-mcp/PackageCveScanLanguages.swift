@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -457,8 +457,11 @@ enum PackageCveScanLanguages {
         /// No fixed version exists: the package is affected from each listed `introduced` version on. `ranges`
         /// then holds only the fixed ranges and may be empty (a client that predates this key matches nothing).
         let unfixed: [String]
+        /// Alpine only: the release (`"3.20"`) each of `ranges` belongs to, aligned with `ranges`. A package of one release is compared only
+        /// with the ranges of its own release (`ContainerImageScan`). Empty = the ranges say nothing about releases.
+        let rangeReleases: [String]
 
-        enum CodingKeys: String, CodingKey { case cveId, package, cvssScore, ranges, summary, epss, kev, unfixed }
+        enum CodingKeys: String, CodingKey { case cveId, package, cvssScore, ranges, summary, epss, kev, unfixed, rangeReleases }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             cveId = try c.decode(String.self, forKey: .cveId)
@@ -469,17 +472,18 @@ enum PackageCveScanLanguages {
             epss = PackageCveEpss.validated(try? c.decodeIfPresent(Double.self, forKey: .epss))
             kev = (try? c.decodeIfPresent(Bool.self, forKey: .kev)) ?? false
             unfixed = (try? c.decodeIfPresent([String].self, forKey: .unfixed)) ?? []
+            rangeReleases = (try? c.decodeIfPresent([String].self, forKey: .rangeReleases)) ?? []
         }
         init(cveId: String, package: String, cvssScore: Double, ranges: [CveRange] = [], summary: String = "",
-             epss: Double? = nil, kev: Bool = false, unfixed: [String] = []) {
+             epss: Double? = nil, kev: Bool = false, unfixed: [String] = [], rangeReleases: [String] = []) {
             self.cveId = cveId; self.package = package; self.cvssScore = cvssScore; self.ranges = ranges
-            self.summary = summary; self.epss = epss; self.kev = kev; self.unfixed = unfixed
+            self.summary = summary; self.epss = epss; self.kev = kev; self.unfixed = unfixed; self.rangeReleases = rangeReleases
         }
 
         /// The same entry, marked as listed by CISA (from the daily KEV list, see `KevCatalog`).
         func withKev() -> CveEntry {
             CveEntry(cveId: cveId, package: package, cvssScore: cvssScore, ranges: ranges, summary: summary,
-                     epss: epss, kev: true, unfixed: unfixed)
+                     epss: epss, kev: true, unfixed: unfixed, rangeReleases: rangeReleases)
         }
     }
 
@@ -517,8 +521,22 @@ enum PackageCveScanLanguages {
     /// `packageCveMapLanguages` dictionary keys.
     static let ecosystemFileKeys: [String] = ["npm", "pypi", "cratesio", "rubygems", "packagist", "go", "maven"]
 
+    /// The Alpine map (image scan, `ContainerImageScan`): delivered in the manifest's `packageCveMapLanguages.alpine` like the Linux client's, but
+    /// not a language ecosystem of the watched-folder scan, so it is not in `ecosystemFileKeys`.
+    static let alpineFileKey = "alpine"
+
+    /// The Debian map (image scan): the manifest's top-level `packageCveMapDebian`, as the Linux client's. Installed as `package_cve_map_debian.json`.
+    static let debianFileKey = "debian"
+
+    /// The Ubuntu map (image scan, every supported release in one file, see `PackageCveScanDpkg.UbuntuMap`): the manifest's `packageCveMapUbuntuGz`
+    /// (or the plain `packageCveMapUbuntu`), as the Linux client's. Installed (unpacked) as `package_cve_map_ubuntu.json`.
+    static let ubuntuFileKey = "ubuntu"
+
     static func ecosystemDisplayName(forFileKey key: String) -> String {
         switch key {
+        case "alpine": return "Alpine"
+        case "debian": return "Debian"
+        case "ubuntu": return "Ubuntu"
         case "npm": return "npm"
         case "pypi": return "PyPI"
         case "cratesio": return "crates.io"

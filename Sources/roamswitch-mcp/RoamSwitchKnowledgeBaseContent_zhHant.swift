@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -127,7 +127,7 @@ extension RoamSwitchKnowledgeBase {
                 • 運作方式：特權輔助工具載入 pf 的「block drop all」（迴路介面除外）並讀回確認。連出流量也會被切斷，可阻止金鑰或資料外洩至 C2 伺服器。若套用失敗，最多重試 3 次（每次逾時 8 秒）；若仍失敗，會顯示「自動斷網失敗」並要求您手動中斷連線。系統絕不會宣稱已隔離但實際上沒有生效。
                 • 關閉 Wi-Fi 無線電：pf 只能丟棄封包，介面卡本身仍會保持關聯，因此 ARP 詐騙、勒索軟體與 XProtect 圍堵也會透過 `networksetup` 關閉 Wi-Fi 無線電本身（預設開啟；內部設定 `RoamSwitch.AirGapAutoWiFiKillEnabled`）。ClickFix 圍堵則不會關閉無線電。
                 • 解除：從緊急視窗或通知解除後，會移除 pf 封鎖並重新開啟 Wi-Fi。選單列中的「解除 Air-Gap 隔離」永遠可用，免費版也可以，即使 Pro 授權在事件進行中到期也一樣。隔離狀態通知（已啟動、降級、已解除、失敗）同樣會送達免費使用者；偵測警示本身仍屬於 Pro。
-                • 保護機制：若一直沒有人解除（包括應用程式當機或 Mac 重新開機之後），輔助工具端的計時器會依觸發的可信度處理。低可信度（ClickFix、一般啟發式偵測、沒有警告的一般手動氣隙）：10 分鐘後強制解除氣隙並恢復 Wi-Fi 無線電。高可信度（勒索軟體誘餌檔案、XProtect 判定、最大防護網路中的 ARP 詐騙、從 ARP 詐騙警告中按下「立即全部斷網」手動啟動的 ARP 圍堵）：完全氣隙最長 1 小時，之後轉入降級模式。降級模式下新的對外連線（DHCP 除外）仍被阻擋，但會重新開啟 Wi-Fi 無線電，方便您查看所連的網路；它不會因時間到了而自動放行，只有您手動解除，或再次檢查確認原因已消除（例如可疑程序已結束）時才會解除。再次檢查大約從完全阻斷 10 分鐘後開始，確認原因已消除時，無需等待 1 小時上限即可解除（與 Linux 版相同）；Wi-Fi 無線關閉期間無法讀取 ARP 快取，因此要等降級模式恢復無線後才會檢查。對於 ARP 圍堵，再次檢查會讀取 ARP 快取（僅在閘道項目遺失時，先在鏈路上傳送 1 次 ARP 請求；它不是 IP 流量，不會被隔離攔截），只有在至少 60 秒內連續 3 次都看到閘道的可信 MAC 時，才認定原因已消除（MAC 不符、項目遺失或未完成、MAC 重複、無法讀取都會重新計數）。氣隙啟動時以及轉入降級模式時，已建立的連線都會被切斷。
+                • 保護機制：若一直沒有人解除（包括應用程式當機或 Mac 重新開機之後），輔助工具端的計時器會依觸發的可信度處理。低可信度（ClickFix、一般啟發式偵測、沒有警告的一般手動氣隙）：10 分鐘後強制解除氣隙並恢復 Wi-Fi 無線電。高可信度（勒索軟體誘餌檔案、XProtect 判定、最大防護網路中的 ARP 詐騙、從 ARP 詐騙警告中按下「立即全部斷網」手動啟動的 ARP 圍堵）：完全氣隙最長 1 小時，之後轉入降級模式。降級模式下新的對外連線（DHCP 除外）仍被阻擋，但會重新開啟 Wi-Fi 無線電，方便您查看所連的網路；它不會因時間到了而自動放行。由勒索軟體誘餌檔案或 XProtect 判定引起的隔離，會一直持續到您手動解除。由 ARP 詐騙引起的隔離，在您手動解除或再次檢查確認原因已消除時解除。再次檢查大約從完全阻斷 10 分鐘後開始，確認原因已消除時，無需等待 1 小時上限即可解除（與 Linux 版相同）；Wi-Fi 無線關閉期間無法讀取 ARP 快取，因此要等降級模式恢復無線後才會檢查。對於 ARP 圍堵，再次檢查會讀取 ARP 快取（僅在閘道項目遺失時，先在鏈路上傳送 1 次 ARP 請求；它不是 IP 流量，不會被隔離攔截），只有在至少 60 秒內連續 3 次都看到閘道的可信 MAC 時，才認定原因已消除（MAC 不符、項目遺失或未完成、MAC 重複、無法讀取都會重新計數）。氣隙啟動時以及轉入降級模式時，已建立的連線都會被切斷。
                 • 開機閘：開機後、應用程式尚未套用政策之前，會生效一道預設拒絕的 pf 開機閘，最多 90 秒後自動解除。
                 """,
                 recommendation: "圍堵啟動時，請先閱讀通知內容，結束可疑的應用程式並執行掃描，再進行解除。若確定是誤判，可立即解除。"
@@ -137,7 +137,7 @@ extension RoamSwitchKnowledgeBase {
                 title: "自動封鎖未知監聽連接埠 & 開發伺服器隔離 (Pro)",
                 summary: "監控所有正在監聽的 TCP 連接埠，當一個先前未曾對外開放的執行檔突然開始在 0.0.0.0 上監聽時，會封鎖該連接埠來自區域網路的存取。開發伺服器與本機 AI 伺服器也能一鍵隔離至僅限 127.0.0.1。",
                 details: """
-                • 監控方式：每 20 秒掃描一次監聽中的連接埠。判斷依據為執行檔路徑，因此已知的應用程式只是換了連接埠並不會觸發。啟用後的當下狀態會被記錄為基準線。
+                • 監控方式：每 2 秒掃描一次監聽中的連接埠（libproc 讀不到結果而改用 lsof 時，每 5 秒一次）。判斷依據為執行檔路徑，因此已知的應用程式只是換了連接埠並不會觸發。啟用後的當下狀態會被記錄為基準線。
                 • 自動封鎖：當未知的執行檔開始對外開放連接埠時，pf 只會封鎖外部存取（Mac 本機與 localhost 仍可使用）。此機制可在不知道惡意軟體家族的情況下，捕捉零時差漏洞植入的後門。
                 • 排除項目：位於 `/System/Library` 或 `/usr/libexec` 下、由 Apple 簽署的系統常駐程式（例如 rapportd，為 Handoff、AirPlay、AirDrop 所需）。位於 `/usr/bin` 下的通用工具，例如 `/usr/bin/python3` 或 `/usr/bin/nc`，仍會被標記。
                 • 高風險服務：辨識常見的預設無驗證服務，例如 Redis（6379）、MongoDB（27017）、Memcached（11211）、Elasticsearch（9200）、VNC（5900），以及本機 AI 伺服器如 Ollama（11434）、LM Studio（1234）、Gradio（7860）、vLLM（8000）。
@@ -288,7 +288,7 @@ extension RoamSwitchKnowledgeBase {
                 title: "隔離檔案管理（隔離區、還原、刪除、掃描排除）",
                 summary: "被 ClamAV 或靜態特徵碼檢查標記的檔案絕不會被刪除，而是保留在隔離區。隔離管理員可讓您查看原因、還原至原始位置、徹底刪除，或將某個路徑排除於未來的掃描之外。",
                 details: """
-                • 開啟方式：「惡意軟體防護 (XProtect & ClamAV)」→ ClamAV →「📦 管理隔離檔案…」，或在網頁與郵件保護下選擇「📦 開啟隔離管理員…」。
+                • 開啟方式：「惡意軟體防護 (XProtect & ClamAV)」→「📦 管理隔離檔案…」，或在網頁與郵件保護下選擇「📦 開啟隔離管理員…」。
                 • 位置：`~/Library/Application Support/RoamSwitch/Quarantine/`，並附有原始路徑、威脅名稱與隔離時間等中繼資料。除非您明確選擇「徹底刪除」，否則不會移除任何檔案。
                 • 還原：將檔案放回原始位置；僅在您確定沒有感染時使用。
                 • 排除並還原：確定為誤判時，將檔案還原並將該確切路徑排除於未來的 ClamAV 掃描之外。排除清單顯示在同一個視窗中，可用「取消排除」復原。
@@ -328,7 +328,7 @@ extension RoamSwitchKnowledgeBase {
                 • 模式：「關閉」「先詢問（無回應則攔截）」與「自動攔截明顯的釣魚網站（建議）」（預設值）。可在「惡意軟體防護」→「連結保護（釣魚連線偵測）(Pro)」中切換。
                 • 攔截對象：僅限明確的情況，也就是威脅情資中收錄的網域，或是品牌名稱的 Unicode 同形異義字仿冒。子網域仿冒、高風險 TLD 等則視為警告。判定引擎與情資與 Linux 版共用。
                 • 系統延伸功能（建議）：內容過濾系統延伸功能 `RoamSwitchLinkFilter` 會在名稱解析後檢查 TCP 連線。除了作業系統解析出的主機名稱外，也會讀取 TLS ClientHello 中的 SNI，因此即使瀏覽器使用自己的 DoH / DoT 也能判定。在攔截模式下，會捨棄看不到 SNI 的 QUIC（UDP 443），讓瀏覽器回退到 TCP。首次使用須在「系統設定」中核准。
-                • JA3 指紋：對於能讀取到 SNI 的 TLS 連線，也會計算用戶端的 JA3 雜湊值，並與情資中的 JA3 清單比對（沒有 SNI 的連線絕不會單獨使用 JA3 判定）。
+                • JA3 指紋：對於能讀取到 SNI 的 TLS 連線，也會計算用戶端的 JA3 雜湊值。情資的更新中不包含 JA3 清單，因此只依網域進行判定。
                 • 安全測試回呼伺服器：與 interact.sh、oast.*、burpcollaborator.net、oastify.com、dnslog.cn、ceye.io 等弱點檢測工具用來確認攻擊是否成功的伺服器連線時，只會發出通知。在任何模式下都不會阻擋或暫停該連線。
                 • 警告模式（故障關閉）：相符的連線會被暫停，並顯示允許／封鎖通知與最前端面板，依您的回答恢復或捨棄該連線。若約 8 秒內沒有回應，該連線就會被封鎖。此結果不會被快取，因此下次嘗試時會再次詢問。您實際做出的選擇則會被記住。警告模式需要系統延伸功能。
                 • hosts 備援：在延伸功能尚未生效期間，攔截模式會由特權輔助工具將網域以 `0.0.0.0` 寫入 `/etc/hosts` 的受管理區段。
@@ -594,13 +594,13 @@ extension RoamSwitchKnowledgeBase {
             LocalizedEntry(
                 id: "feat_automation_safety",
                 title: "受保護偵測、維護時段、自動應對的記錄與上限",
-                summary: "必須由人確認的偵測（受保護偵測）在一處統一決定，其通知不會被攔下。所有自動阻斷、暫停與隔離都會被記錄並對照實際狀態確認，超出每小時上限的部分僅作為建議。",
+                summary: "必須由人確認的偵測（受保護偵測）在一處統一決定，其通知不會被攔下。所有自動阻斷、暫停與隔離都會被記錄並對照實際狀態確認，超出所設自動應對範圍的部分僅作為建議。",
                 details: """
                 • 受保護偵測：誘餌憑證（蜜罐權杖）被讀取，以及 sudoers 與 sudoers.d、PAM（`/etc/pam.d/`）、root 的 authorized_keys 的變更。它們不受重複通知抑制、維護時段與自動納入基準線的影響。macOS 更新後的 PAM 變更也不會自動納入，通知中會註明是在更新後發現的。只有「將重要檔案的基準更新為目前狀態…」會把它們納入基準線。
                 • 維護時段：選單「恢復與解除安裝」→「開始維護時段…」。可選 1、2 或 4 小時，必須填寫原因。需要管理員密碼，由特權輔助程式以 root 權限儲存。在此期間，受保護偵測以外的通知不顯示橫幅也不發聲，只保留在通知記錄中，結束時顯示一次摘要。偵測與自動應對不會停止。
                 • 自動應對的記錄：阻斷 SSH 連線來源、阻斷連接埠掃描來源、Air-Gap 隔離、暫停處理程序、鎖定 Web 伺服器帳號，皆由特權輔助程式在執行前後記錄（`/Library/Application Support/RoamSwitch/action_journal.jsonl`，僅 root 可讀寫）。每次執行後重新讀取 pf 規則（`pfctl -sr`）或處理程序狀態，只有確實生效時才標記為完成。輔助程式中途重新啟動時，會在啟動時根據實際狀態確認並補全記錄。檔案隔離由應用程式記錄在自己的記錄中。
                 • 網路緊急復原：先依從新到舊的順序撤銷已記錄的網路應對（Air-Gap 隔離、SSH 來源阻斷、連接埠掃描來源阻斷），再復原原有各項。已暫停的處理程序與已鎖定的帳號，從各自的畫面復原。
-                • 自動應對的上限：選單「恢復與解除安裝」→「自動應對的上限…」。設定自動執行的範圍（不執行／最多到阻斷來源／最多到暫停處理程序／最多到 Air-Gap 隔離）以及每小時的次數（預設：來源阻斷 60、暫停 20、Air-Gap 隔離 6）。超出的部分不執行，並通知「已將自動應對改為僅建議」（同一類每小時一次）。人工執行的應對不受限制。變更需要管理員密碼。
+                • 自動應對的上限：選單「恢復與解除安裝」→「自動應對的上限…」。設定自動執行的範圍（不執行／最多到阻斷來源／最多到暫停處理程序／最多到 Air-Gap 隔離）。超出的部分不執行，並通知「已將自動應對改為僅建議」（同一類每小時一次）。人工執行的應對不受限制。變更需要管理員密碼。
                 • 以上各項都無法由 AI 代理（MCP）變更。
                 """,
                 recommendation: "如果已知施工或更新會使通知增多，請使用維護時段，結束後查看摘要與通知記錄。"
@@ -821,8 +821,8 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "feat_security_health_checker",
-                title: "Mac 安全稽核（26 個項目、分數與修正步驟）",
-                summary: "檢查六大領域（系統強化、網路防禦、驗證與存取控制、連接埠曝露、惡意軟體防護、實體裝置防護）共 26 個項目，並顯示 0 到 100 分的分數、等級，以及每個未通過項目的修正步驟。免費版即可使用。",
+                title: "Mac 安全稽核（28 個項目、分數與修正步驟）",
+                summary: "檢查六大領域（系統強化、網路防禦、驗證與存取控制、連接埠曝露、惡意軟體防護、實體裝置防護）共 28 個項目，並顯示 0 到 100 分的分數、等級，以及每個未通過項目的修正步驟。免費版即可使用。",
                 details: """
                 • 系統強化：1. FileVault、2. SIP（系統完整性保護）、3. Gatekeeper、4. 自動安全更新、5. Apple XProtect、6. 備份（Time Machine 最近一次備份在 7 天內；不檢查能否還原）。
                 • 網路防禦：7. macOS 防火牆、8. 隱形模式、9. Wi-Fi 加密強度、10. ARP 詐騙監控、11. 閘道 ARP 固定、12. 代理伺服器自動探索 (WPAD / PAC)。
@@ -835,8 +835,10 @@ extension RoamSwitchKnowledgeBase {
                 • 23. 容易被利用的弱點 (已安裝的軟體)（`package_cve_exposure`，系統強化）：檢查 Homebrew 套件與 PHP。將透過 `brew list --versions` 讀取的 Homebrew 套件，與更新程式下發的已簽章已知 CVE 資料（Homebrew 用）以及每天下發的 CISA KEV 清單比對。若 CISA 確認已被利用（KEV）的弱點，或 EPSS 達 90% 以上的弱點，仍留在受影響的版本中，則判為不合格，並顯示套件名稱與 CVE 編號（狀態欄最多 3 個）。風險接受尚未到期的項目不計入。對於 PHP，讀取 Homebrew、MAMP、Herd 與 PATH 中執行檔的版本，以及 php.ini、FPM 與 Apache 的設定。版本早於修補版本（兩個嚴重弱點 CVE-2026-109618 與 CVE-2026-109619，修補版本為 8.2.35、8.3.36、8.4.27、8.5.12；8.1 及更早版本沒有修補版本），或符合 CVE-2026-115560 的條件（設定為 php_binary 或 php_serialize、應用程式碼以 ini_set() 切換、upload_progress 已啟用，三者同時具備；目前沒有修補版本）時判為不合格。mod_php 或啟用 upload_progress 等中等以下的提示不會判為不合格。資料中收錄的 Homebrew php 依資料計算，不會重複計算。PHP 執行檔僅在顯示版本時啟動。不進行網路通訊。結果保留 30 分鐘，20 秒內未完成則顯示「無法確認」。沒有 Homebrew 套件也沒有 PHP 時判為不適用，不計入分數。沒有資料時同樣顯示「無法確認」。看不到的內容包括：非 Homebrew 安裝的 PHP 以外的軟體、資料中沒有對應項目的弱點，以及在最新 KEV 清單之後才列入 KEV 的 CVE（詳細欄會顯示資料版本與 KEV 日期）。PHP 的工作階段檔案由 Web shell 偵測規則的掃描讀取，不在本項目中。狀態欄會顯示已安裝套件中資料收錄的數量。
                 • 24. 透過 Tailscale 的曝露（`overlay_exposure`，網路防禦）：這台 Mac 加入 tailnet 時，檢查 tailnet 一側能看到什麼。在沒有開啟 Tailscale 入站封鎖（shields up）的情況下，如果有 SSH、檔案共享、遠端控制、資料庫、無驗證的 AI 推論伺服器等高風險連接埠在 tailnet 可達的位置監聽，則不合格。只計算綁定在萬用位址或 tailnet 位址（100.64.0.0/10、fd7a:115c:a1e0::/48）上的監聽，只綁定在區域網路位址或迴路位址上的監聽不計入。ngrok 或 cloudflared 與 Tailscale 同時執行時也不合格（依可執行檔名稱判斷）。作為 Exit Node 或 Subnet 路由對外通告，以及 Tailscale SSH，只顯示狀態，不算不合格。讀取的內容是 `tailscale status --json`（只看是否在執行）、`tailscale debug prefs`（只取 ShieldsUp、AdvertiseRoutes、RunSSH 三項，其餘丟棄，不記錄金鑰等）、監聽連接埠清單和正在執行的程式名稱。不向外部傳送任何內容，也不變更任何設定。找不到 Tailscale 或它沒有執行時，該項不適用，不計入分數。不會讀取 tailnet 的存取控制 (ACL)，因此被 ACL 隱藏的連接埠也會被指出。不會因為有 macOS 防火牆就判為合格。要封鎖入站連線，請執行 `sudo tailscale set --shields-up`（這台 Mac 連向其他裝置的連線不受影響）。
                 • 25. SNMP 曝露（`snmp_exposure`，連接埠曝露）：讀取 macOS 內建的 SNMP 服務（snmpd）的設定。在 /etc/snmp/snmpd.conf 以及 snmpd.conf.d、snmpd.d 中的 *.conf 裡，如果有一行仍使用 SNMP 的預設社群名稱，且沒有限制來源和 OID（rocommunity、rwcommunity，或來源為 default 的 com2sec），則不合格。snmpd 正在監聽（UDP 161 綁定在非迴路位址）時是強烈警告；已停止時，警告的意思是一旦啟用就會曝露。預設設定只限定了一個 OID，所以合格，且 snmpd 出廠時是停用的。僅在監聽但設定沒有問題（例如只用 SNMPv3）時，不判為不合格。只讀取設定檔和 `netstat -an -p udp` 的輸出，不會啟動 snmpd，也不會對外傳送任何通訊。社群名稱不會顯示也不會記錄。snmpd.conf 裡的 include 行不會被跟隨。
+                • 26. 受信任網路的識別(連線記錄)(`trusted_network_identity`，網路防禦)：檢查目前連線的已登記網路在登記時是否同時記錄了連線的加密類型(Open、WPA2 等)。沒有記錄的舊登記僅憑閘道 MAC 被信任，無法察覺冒用相同 MAC、加密較弱的偽造網路，因此不合格。未連線已登記網路時不適用，也不計入分數。在選單的「已登記的網路」中選擇「在目前網路上重新登記，以記錄連線」即可修正(名稱和防護等級不變)。只讀取本機上的登記清單和已知的閘道 MAC，不會對外傳送任何通訊。
+                • 27. 容器映像檢查的 Alpine 資料（`container_image_map`，系統強化）：檢查 MCP 工具 `run_container_image_scan` 用來比對 Alpine 映像的帶簽章 Alpine 資料是否已安裝。資料由應用程式每週安裝一次。未安裝期間，對 Alpine 映像的回答是「未檢查」(`no_map`)，不能理解為「沒有發現問題」。未安裝 docker 時不適用，也不計入分數。只讀取一個本機檔案，不向網路傳送任何內容，也不執行映像檢查。
                 • 等級：100 分為 S、85 至 99 分為 A、70 至 84 分為 B、低於 70 分為 C。也可透過 MCP 工具 `get_security_report` 取得。
-                • 分數與預設：分數以「最高安全」預設為理想狀態來計算。由設定預設切換的防護，開啟時計為通過，關閉時計為未通過。已由現有項目檢查的防護不會重複計算。需要 Pro 或前提條件未滿足的防護不適用。第 26 項「與預設的差距」(`preset_gap`)不計入分數，它列出目前所選預設與「最高安全」之間的差異。較輕的預設分數較低，是正確的行為。
+                • 分數與預設：分數以「最高安全」預設為理想狀態來計算。由設定預設切換的防護，開啟時計為通過，關閉時計為未通過。已由現有項目檢查的防護不會重複計算。需要 Pro 或前提條件未滿足的防護不適用。第 28 項「與預設的差距」(`preset_gap`)不計入分數，它列出目前所選預設與「最高安全」之間的差異。較輕的預設分數較低，是正確的行為。
                 • 保護的運作狀態：依防護項目（36 項）列出已開啟的保護是否真正在運作的視窗。可從選單（Mac 安全綜合診斷 > 🛡️ 保護的運作狀態…）開啟，也可用綜合診斷報告頂端卡片（摘要和未運作的保護）上的「顯示所有保護…」開啟。狀態共五種：已生效、部分生效、未生效、關閉、僅限 Pro。未運作的保護會顯示原因代碼（如 `pro_not_active`、`helper_not_connected`、`system_extension_not_approved`）以及說明原因與解決方法的句子；依原因，還會出現「認證 Pro 版…」「核准輔助程式…」「開啟系統設定…」按鈕。每 15 秒以及按下「重新確認」時重新讀取。在沒有 Pro 的 Mac 上，僅因預設值而開啟的 Pro 功能顯示為「僅限 Pro」，不計為故障。有保護未運作時，選單頂端還會出現一行「⚠️ 有保護未生效(N 項)。查看原因…」。判定使用與選單標記、通知和 MCP 的 `get_guard_status` 相同的資料。偵測資料的更新停止時（`state_stale`）不發通知，只顯示在選單和這個視窗中。 每一行都會說明這項保護監看什麼（作用）以及它在選單的哪裡（位置）。沒有運作的行還會顯示原因、對偵測的影響、狀況（哪個輸入停了、重新啟動的次數和時間、無法讀取的檔案名稱及原因）、帶編號的步驟和可以按下的按鈕（開啟「完全取用磁碟」設定、重新啟動此項保護、開啟此功能等）。選單提示和通知也以同樣的句子開頭（名稱、作用、輸入、原因、影響）。`get_guard_status` 的 readers 中包含最近一次掃描無法讀取的範例（skippedSamples：路徑和原因，最多 5 個）。
                 • 設定被削弱時的通知（Pro，預設開啟）：診斷之後，上次合格（或不適用）而現在不合格的設定，用一則通知告知。涵蓋 10 項不會自行變化的設定（SSH、sudo、SIP、Gatekeeper、自動更新、XProtect、瀏覽器的釣魚防護、配件連線保護、FileVault、備份新舊）。Wi-Fi、ARP、開放連接埠這類隨時變化的內容，以及結果取決於所連網路的防火牆項目不在其內。無法測量的項目不計入。第一次診斷只做記錄，同一項目 24 小時內不重複，通知關閉期間發生的削弱在重新開啟後也不會通知。不會傳送任何資料。可用選單中的「設定被削弱時通知 (Pro)」關閉，狀態顯示在 `get_guard_status` 的 configRegressionNotice 中。Linux 版有相同功能（由常駐程式在每小時的檢查之後執行，不區分 Pro）。
                 • 瀏覽器擴充功能權限檢查(選單中的「🧩 檢查瀏覽器擴充功能的權限…」): 讀取 Chromium 系瀏覽器擴充功能的 manifest.json,依權限的組合分級。debugger 為高;所有網站的存取權限加上 webRequest、cookies、tabs 或 scripting 為中;nativeMessaging、proxy、management,以及之後才請求的強權限為資訊。以開發人員模式載入的擴充功能,或從商店以外更新的擴充功能,會附上註記而不是分級。相對於您標記為已確認的狀態,出現新擴充功能或權限增加時會自動通知(通知為 Pro;僅通知,不會停止任何東西)。不進行網路通訊,清單只保留在這台 Mac 內。不讀取 Firefox。
@@ -889,7 +891,7 @@ extension RoamSwitchKnowledgeBase {
                 summary: "RoamSwitch.app 內建 MCP（Model Context Protocol）伺服器，讓 Claude 等 AI 助理可以查詢您 Mac 的安全狀態。沒有任何工具會變更設定、保護等級、連接埠或裝置。只有三個工具會寫入內容，而且只寫入各自的記錄檔。",
                 details: """
                 • 傳輸方式：僅限本機 stdio。執行檔位置：`/Applications/RoamSwitch.app/Contents/MacOS/RoamSwitchMCPServer`。
-                • 主要工具（共 41 個）：`get_security_report`（安全稽核）、`verify_security_findings`（重新確認稽核所指出的問題是否仍然存在，唯讀；以 `change` 區分是已修復還是原本就不適用）、`get_exposed_ports`、`get_guard_status`、`audit_url_safety`、`audit_secrets`、`audit_mcp_configs`（檢查 MCP 用戶端設定檔中的危險項目（包括讀取他人撰寫文字的伺服器與可執行指令或向外傳送資料的伺服器同處一份設定，即間接提示注入的前提）；本機、唯讀；也可在「惡意軟體防護」→「🧩 稽核 MCP 設定（AI 整合）…」的專用視窗中執行）、`audit_agent_setup`（檢查提供給 AI 代理的指示檔、技能和 OpenClaw 設定中的危險內容，如不可見的 Unicode 字元、指示覆蓋、curl | sh、竊取機密的形態；也以同樣的規則檢查代理的記憶，並檢查已登記專案中的 `.vscode/tasks.json`（開啟資料夾時自動執行的工作）和 `.github/workflows`（帶機密執行 Pull Request 的程式碼、把不可信文字放進指令碼、未固定到提交的第三方 Action）；對 Claude Code 的設定（`~/.claude` 以及各已登記專案 `.claude` 資料夾中的 `settings.json` 和 `settings.local.json`），還會檢查不經確認就執行一切的權限模式、允許任意指令的過寬許可規則、掛鉤和被更改的 API 連線點，並指出標記為已確認之後變寬鬆的設定（刪除了禁止規則、增加了寬泛的許可規則或掛鉤、提高了權限模式、關閉了沙盒）；規則和指令的文字不會出現在結果中；本機、唯讀；也可在「惡意軟體防護」→「🤖 稽核 AI 代理的指示檔…」視窗中執行）、`audit_security_logs`、`get_quarantine_status`、`get_notification_history`、`get_canary_status`、`get_port_anomaly_incidents`、`get_ssh_guard_incidents`（SSH 暴力破解記錄與最近的 SSH 登入；唯讀）、`get_runtime_threat_status`、`get_incident_timeline`（圍堵事件時間軸）、`get_detection_coverage`（列出 RoamSwitch 能偵測與無法偵測的攻擊手法，唯讀）、`get_network_history`（網路歷史學習）、`get_system_timeline`（每天記錄監聽連接埠、Homebrew 套件和主要設定檔的雜湊，並顯示變化，唯讀）、`get_privilege_escalation_paths`（以呼叫者的身分執行已安裝的 PathScope，回傳帳號提升為 root 的途徑，唯讀）、`get_access_log_report`（以呼叫者的身分執行已安裝的 AccessScope，回傳在可讀取的網站伺服器、SSH 和驗證記錄中發現的攻擊，唯讀）、`get_link_guard_status`（連結防護的模式、生效位置、允許和額外封鎖清單以及最近 7 天的封鎖，唯讀）、`get_vpn_status`（在不受信任網路上使用 VPN 的設定，此處看不到通道是否真的已連線）、`verify_fim`（對呼叫者能讀取的關鍵系統檔案重新計算雜湊，並與已儲存的基準比較，唯讀）、`run_package_cve_scan`、`run_package_cve_scan_languages`、`run_active_vuln_scan`（僅對 127.0.0.1 進行非破壞性探測）、`run_npm_audit_signatures`（唯一會與外部伺服器即 npm 登錄庫通訊的工具，僅限 Pro 且需主動啟用），以及 `get_app_help`（本知識庫）。
+                • 主要工具（共 43 個）：`get_security_report`（安全稽核）、`verify_security_findings`（重新確認稽核所指出的問題是否仍然存在，唯讀；以 `change` 區分是已修復還是原本就不適用）、`get_exposed_ports`、`get_guard_status`、`audit_url_safety`、`audit_secrets`、`audit_mcp_configs`（檢查 MCP 用戶端設定檔中的危險項目（包括讀取他人撰寫文字的伺服器與可執行指令或向外傳送資料的伺服器同處一份設定，即間接提示注入的前提）；本機、唯讀；也可在「惡意軟體防護」→「🧩 稽核 MCP 設定（AI 整合）…」的專用視窗中執行）、`audit_agent_setup`（檢查提供給 AI 代理的指示檔、技能和 OpenClaw 設定中的危險內容，如不可見的 Unicode 字元、指示覆蓋、curl | sh、竊取機密的形態；也以同樣的規則檢查代理的記憶，並檢查已登記專案中的 `.vscode/tasks.json`（開啟資料夾時自動執行的工作）和 `.github/workflows`（帶機密執行 Pull Request 的程式碼、把不可信文字放進指令碼、未固定到提交的第三方 Action）；對 Claude Code 的設定（`~/.claude` 以及各已登記專案 `.claude` 資料夾中的 `settings.json` 和 `settings.local.json`），還會檢查不經確認就執行一切的權限模式、允許任意指令的過寬許可規則、掛鉤和被更改的 API 連線點，並指出標記為已確認之後變寬鬆的設定（刪除了禁止規則、增加了寬泛的許可規則或掛鉤、提高了權限模式、關閉了沙盒）；規則和指令的文字不會出現在結果中；本機、唯讀；也可在「惡意軟體防護」→「🤖 稽核 AI 代理的指示檔…」視窗中執行）、`audit_security_logs`、`get_quarantine_status`、`get_notification_history`、`get_canary_status`、`get_port_anomaly_incidents`、`get_ssh_guard_incidents`（SSH 暴力破解記錄與最近的 SSH 登入；唯讀）、`get_runtime_threat_status`、`get_incident_timeline`（圍堵事件時間軸）、`run_container_image_scan`（透過 docker save 讀取一個本機 Alpine、Debian 或 Ubuntu 映像，將其中的套件與其發行版和版本對應的 CVE 對照表比對；沒有對照表的發行版和版本會回答為未涵蓋；不會在映像內執行任何東西；唯讀）、`run_container_version_check`（將正在執行的容器的上游版本（nginx 的 NGINX_VERSION）與上游專案公開的安全公告核對；只讀取 docker 的輸出，其他環境變數會被丟棄；唯讀）、`get_detection_coverage`（列出 RoamSwitch 能偵測與無法偵測的攻擊手法，唯讀）、`get_network_history`（網路歷史學習）、`get_system_timeline`（每天記錄監聽連接埠、Homebrew 套件和主要設定檔的雜湊，並顯示變化，唯讀）、`get_privilege_escalation_paths`（以呼叫者的身分執行已安裝的 PathScope，回傳帳號提升為 root 的途徑，唯讀）、`get_access_log_report`（以呼叫者的身分執行已安裝的 AccessScope，回傳在可讀取的網站伺服器、SSH 和驗證記錄中發現的攻擊，唯讀）、`get_link_guard_status`（連結防護的模式、生效位置、允許和額外封鎖清單以及最近 7 天的封鎖，唯讀）、`get_vpn_status`（在不受信任網路上使用 VPN 的設定，此處看不到通道是否真的已連線）、`verify_fim`（對呼叫者能讀取的關鍵系統檔案重新計算雜湊，並與已儲存的基準比較，唯讀）、`run_package_cve_scan`、`run_package_cve_scan_languages`、`run_active_vuln_scan`（僅對 127.0.0.1 進行非破壞性探測）、`run_npm_audit_signatures`（唯一會與外部伺服器即 npm 登錄庫通訊的工具，僅限 Pro 且需主動啟用），以及 `get_app_help`（本知識庫）。
                 • 程序執行記錄（Pro，唯讀）：`search_exec_events`（搜尋啟動事件）和 `get_process_tree`（某程序的祖先與後代）。
                 • 資源：`roamswitch://docs/features`、`roamswitch://docs/alerts-and-messages`、`roamswitch://docs/settings-guide`、`roamswitch://docs/troubleshooting`。
                 • 語言：回答依應用程式的語言設定而定。`get_app_help` 接受 `language` 參數（ja / en / zh-Hans / zh-Hant / ko / de / fr / es / it / pt-PT）。
@@ -1222,7 +1224,7 @@ extension RoamSwitchKnowledgeBase {
                 summary: "顯示於 Apple 的 XProtect / XProtect Remediator 判定某檔案為惡意軟體，且 XProtect 連動自動斷網已啟動氣隙圍堵時的緊急視窗與通知。",
                 details: """
                 • 原因：Apple 的惡意軟體引擎判定您下載或執行的檔案為惡意。
-                • 自動防禦：切斷所有流量、關閉 Wi-Fi 無線電，並切斷已建立的連線。XProtect 判定屬於高可信度，因此不會在 10 分鐘後自動恢復：完全切斷最長 1 小時後轉入降級模式（阻擋新的對外連線），直到您解除或再次檢查確認原因已消除。會記錄偵測到的程序、類別與 Apple 的偵測訊息。
+                • 自動防禦：切斷所有流量、關閉 Wi-Fi 無線電，並切斷已建立的連線。XProtect 判定屬於高可信度，因此不會在 10 分鐘後自動恢復：完全切斷最長 1 小時後轉入降級模式（阻擋新的對外連線），直到您解除。會記錄偵測到的程序、類別與 Apple 的偵測訊息。
                 """,
                 recommendation: """
                 1. 找出您剛下載或執行的檔案或應用程式並將其刪除。
@@ -1549,7 +1551,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 【免費版】
                 • 依網路自動切換 3 個等級的 PF 封包過濾器，共享服務與 AirDrop 會自動停止並恢復
-                • Mac 安全稽核（26 個項目）、XProtect 狀態，以及檔案／應用程式安全性檢查
+                • Mac 安全稽核（28 個項目）、XProtect 狀態，以及檔案／應用程式安全性檢查
                 • 顯示公開連接埠與 USB 裝置清單
                 • 連結安全性診斷、手動機密資訊／API 金鑰洩露稽核、剪貼簿保護
                 • 套件 CVE 掃描、實證型漏洞驗證、Mac 安全日誌審計、通知歷史
@@ -1659,7 +1661,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • 檢查方式：查看是否有緊急視窗，並檢查通知歷史中是否有【緊急自動防護】、XProtect、ARP 詐騙或可疑指令執行等警示。Wi-Fi 無線電也可能已被關閉。
                 • 解除方式：使用緊急視窗或通知中的解除按鈕。網路與 Wi-Fi 無線電會恢復。
-                • 自動恢復：低可信度的觸發（如 ClickFix）即使沒有解除，輔助工具的保護機制也會在 10 分鐘內恢復網路。高可信度的觸發（勒索軟體誘餌檔案、XProtect 判定等）不會自動放行：最長 1 小時後轉入降級模式，直到您從緊急視窗或通知解除，或再次檢查確認原因已消除。結束應用程式、當機或重新開機後亦同。
+                • 自動恢復：低可信度的觸發（如 ClickFix）即使沒有解除，輔助工具的保護機制也會在 10 分鐘內恢復網路。高可信度的觸發（勒索軟體誘餌檔案、XProtect 判定）不會自動放行：最長 1 小時後轉入降級模式，直到您從緊急視窗或通知解除。結束應用程式、當機或重新開機後亦同。
                 • 剛開機後：開機閘最多可能在 90 秒內限制網路流量。
                 • 其他原因：最大鎖定會封鎖連入連線，但不會阻止一般的連出使用，例如瀏覽網頁。也請檢查 VPN 終止開關（隧道中斷期間）、DNS 威脅防護的解析設定，以及連結保護的封鎖情況。
                 """,
@@ -1670,7 +1672,7 @@ extension RoamSwitchKnowledgeBase {
                 title: "還原誤判隔離的下載檔案",
                 summary: "如何還原被誤判為威脅並隔離的自製指令碼或開發用執行檔，並將其排除於掃描之外。",
                 details: """
-                1. 開啟「惡意軟體防護」→ ClamAV →「📦 管理隔離檔案…」。
+                1. 開啟「惡意軟體防護」→「📦 管理隔離檔案…」。
                 2. 在隔離的檔案清單中選取該檔案（會顯示原始路徑、威脅名稱與隔離時間）。
                 3. 若確定為誤判，按下「排除並還原」：檔案會回到原始位置，並排除於未來的掃描之外。若只想還原一次，請按下「還原」。
                 4. 若要取消排除，可在同一個視窗的已排除路徑清單中按下「取消排除」。

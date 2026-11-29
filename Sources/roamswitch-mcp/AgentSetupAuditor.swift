@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1127,21 +1127,25 @@ enum AgentSetupAuditor {
         regex(#"\.openclaw/(credentials|openclaw\.json)|\.claude\.json|\.gnupg/"#),
     ]
 
-    /// Hosts that attackers use as a drop site or a quick tunnel (public, widely documented).
+    /// Hosts that attackers use as a drop site or a quick tunnel (public, widely documented). The out-of-band (OAST) callback servers are
+    /// not listed here: they come from `CallbackDomains`, the one list (embedded, or a newer signed one) that every check reads.
     private static let exfilHosts = [
         "discord.com/api/webhooks", "discordapp.com/api/webhooks", "hooks.slack.com/services", "api.telegram.org/bot",
-        "pastebin.com", "paste.ee", "transfer.sh", "webhook.site", "requestbin", "pipedream.net", "interact.sh",
-        "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me", "burpcollaborator", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "file.io", "anonfiles",
+        "pastebin.com", "paste.ee", "transfer.sh", "webhook.site", "requestbin", "pipedream.net",
+        "burpcollaborator", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "file.io", "anonfiles",
     ]
 
     /// A host counts only at the start of a name: `oast.` must not match `toast.` or `coast.`.
-    private static let exfilHostPatterns: [(String, NSRegularExpression)] = exfilHosts.map {
-        ($0, regex("(?<![a-z0-9-])" + NSRegularExpression.escapedPattern(for: $0)))
+    private static func startOfNamePattern(_ host: String) -> NSRegularExpression {
+        regex("(?<![a-z0-9-])" + NSRegularExpression.escapedPattern(for: host))
     }
+
+    private static let exfilHostPatterns: [(String, NSRegularExpression)] = exfilHosts.map { ($0, startOfNamePattern($0)) }
 
     private static func matchedExfilHost(_ lowercasedLine: String) -> String? {
         let range = NSRange(lowercasedLine.startIndex..., in: lowercasedLine)
-        return exfilHostPatterns.first { $0.1.firstMatch(in: lowercasedLine, options: [], range: range) != nil }?.0
+        if let fixed = exfilHostPatterns.first(where: { $0.1.firstMatch(in: lowercasedLine, options: [], range: range) != nil })?.0 { return fixed }
+        return CallbackDomains.apexes.first { startOfNamePattern($0).firstMatch(in: lowercasedLine, options: [], range: range) != nil }
     }
 
     /// Sending local data to a remote URL.

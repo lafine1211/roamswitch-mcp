@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -250,14 +250,12 @@ enum DetectionCoverage {
               blindSpot: "External USB volumes only, and the scan is signature-based: a payload with no signature passes, and a volume the user approves read-write after a clean scan is trusted. HID devices are not covered here (see T1200)."),
         // T1204.002. RoamSwitch/WebMailDownloadGuard.swift: files that arrive with the quarantine attribute in Downloads,
         // Desktop, Documents and Mail Downloads are scanned by ClamAV and, through StaticSignatureScanner, by byte-pattern
-        // rules; threats are quarantined. In a build with `ES_AUTH` only, RoamSwitchESClient (an Endpoint Security system
+        // rules; threats are quarantined. RoamSwitchESClient (an Endpoint Security system
         // extension, ExecBlockGuard) also denies the start of a program from the home or temporary folders whose first 256 KB
-        // matches those pattern rules. A build without it has no pre-exec block (docs/ES_CLIENT.md, "AUTH のスイッチ"), and says so.
+        // matches those pattern rules.
         Entry(technique: "T1204.002", name: "User Execution: Malicious File", coverage: .partial,
-              sources: ESAuthBuild.isEnabled ? [guardSource("webMailDownloadGuard"), guardSource("preExecBlock")] : [guardSource("webMailDownloadGuard")],
-              blindSpot: ESAuthBuild.isEnabled
-              ? "Downloads are checked after they are written, in the watched folders and only when they arrive with the quarantine attribute, by signature and pattern. The pre-exec block stops the start of a program in the home or temporary folders, only when its first 256 KB matches a known pattern (a reverse-shell one-liner), only when it needs the extension's approval and Full Disk Access to run, and not a script given to an interpreter as an argument (bash script.sh). A new variant with no signature, or an archive the engines cannot open, passes."
-              : "Downloads are checked after they are written, in the watched folders and only when they arrive with the quarantine attribute, by signature and pattern. A program is not stopped before it starts: nothing checks a program started from the home or temporary folders at the moment it runs, so a file that arrives some other way (a copy, an archive that was unpacked, a build) is not examined before it runs. A new variant with no signature, or an archive the engines cannot open, passes."),
+              sources: [guardSource("webMailDownloadGuard"), guardSource("preExecBlock")],
+              blindSpot: "Downloads are checked after they are written, in the watched folders and only when they arrive with the quarantine attribute, by signature and pattern. The pre-exec block stops the start of a program in the home or temporary folders, only when its first 256 KB matches a known pattern (a reverse-shell one-liner), only when it needs the extension's approval and Full Disk Access to run, and not a script given to an interpreter as an argument (bash script.sh). A new variant with no signature, or an archive the engines cannot open, passes."),
         // T1204.004. RoamSwitch/ClickFixGuard.swift (shell history lines) and RoamSwitch/SecretLeakAuditor.swift (the
         // pasteboard, at copy time) match known ClickFix command shapes; the history check runs after the command has run.
         Entry(technique: "T1204.004", name: "User Execution: Malicious Copy and Paste", coverage: .partial,

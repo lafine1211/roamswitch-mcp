@@ -49,7 +49,7 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint WiFiSecurityMoni
       ContainmentIncidentTimeline NetworkHistoryGuard MCPSensorAuditStatusReader \
       RansomwareSnapshotStatusReader MCPExecRecorderTools TOMLSubset AgentSetupAuditor AgentSetupBaseline SSHGuardStatusReader PromptInjectionSignals AgentSetupSarif ActiveVulnScanSarif DetectionCoverage \
       BackupRecency PackageCveEpss VulnerabilityAcceptance DependencySourceScan \
-      ProxyAutoDiscoveryCheck AgentCredentialFileCheck \
+      ProxyAutoDiscoveryCheck AgentCredentialFileCheck ContainerImageMapCheck TrustedNetworkIdentityCheck NetworkIdentity ContainerImageScan PackageCveScanDpkg \
       DecoyPlacement FeedUpdateStatus LinkGuardEnforcement \
       KevCatalog PackageCveExposure PhpEnvironment PhpEnvironmentAudit \
       MCPConfigAuditSarif PackageCveSarif AppActionJournal IncidentChain SystemTimeline MCPCompanionTools \
@@ -61,9 +61,9 @@ SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree Exec
         CryptoSecretDetection SafeScanFS ExecCommandMasker LinkFilterEngine SSHGuardCore GuardReaderHealth StrictJSON WatchdogAgentState PFSystemAnchors \
         NotificationHistory NotificationText SensorFindingTextKeys StoredRecordRead WatchdogMessages \
         AtomicFile ActionJournal CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
-        ESAuthBuild ESExtensionStatus ESGuardRouteState PacketPreroll \
+        ESExtensionStatus ESGuardRouteState PacketPreroll \
         ChildProcessTree ESDropAccounting FileActorModel LinkEventsMirror TimedProcess \
-        SensorStateMirror GuardInputLoss)
+        SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist)
 
 # App test files that only exercise types present in this repo. Their
 # `@testable import RoamSwitch` is rewritten to this package's module name.

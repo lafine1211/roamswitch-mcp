@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -63,17 +63,24 @@ public struct TrustedNetwork: Identifiable, Codable, Equatable {
     public var name: String
     public var securityLevel: SecurityLevel
     public var createdAt: Date
+    /// The kind of link the network was registered on (`open`, `wep`, `wpa1`, `wpa2`, `wpa3`, `enterprise`, `wired`, `unknown`;
+    /// `NetworkIdentity.LinkKind`). The gateway MAC alone is not enough to trust the network: a weaker link than this one is not
+    /// trusted. `nil` on an entry made before it was recorded (a version that does not know it wrote the list): that entry is shown as
+    /// weakly identified and behaves as before until it is registered again.
+    public var linkSecurity: String?
 
     public init(
         macAddress: String,
         name: String,
         securityLevel: SecurityLevel = .balanced,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        linkSecurity: String? = nil
     ) {
         self.macAddress = macAddress
         self.name = name
         self.securityLevel = securityLevel
         self.createdAt = createdAt
+        self.linkSecurity = linkSecurity
     }
 
     enum CodingKeys: String, CodingKey {
@@ -81,6 +88,7 @@ public struct TrustedNetwork: Identifiable, Codable, Equatable {
         case name
         case securityLevel
         case createdAt
+        case linkSecurity
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,5 +97,6 @@ public struct TrustedNetwork: Identifiable, Codable, Equatable {
         name = try container.decode(String.self, forKey: .name)
         securityLevel = try container.decodeIfPresent(SecurityLevel.self, forKey: .securityLevel) ?? .balanced
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        linkSecurity = try container.decodeIfPresent(String.self, forKey: .linkSecurity)
     }
 }

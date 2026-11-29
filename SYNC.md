@@ -48,7 +48,6 @@ All files live in `Sources/roamswitch-mcp/`.
 | `RoamSwitchKnowledgeBaseContent_ptPT.swift` | `RoamSwitch/RoamSwitchKnowledgeBaseContent_ptPT.swift` |
 | `MCPResponseFormatting.swift` | `RoamSwitch/MCPResponseFormatting.swift` |
 | `MCPProtocol.swift` | `RoamSwitch/MCPProtocol.swift` |
-| `MCPServer.swift` | `RoamSwitch/MCPServer.swift` |
 | `RoamSwitchMCPSkillsContent.swift` | `RoamSwitch/RoamSwitchMCPSkillsContent.swift` |
 | `RoamSwitchThreatBriefsContent.swift` | `RoamSwitch/RoamSwitchThreatBriefsContent.swift` |
 | `MCPToolCallLog.swift` | `RoamSwitch/MCPToolCallLog.swift` |
@@ -83,6 +82,20 @@ All files live in `Sources/roamswitch-mcp/`.
 | `VulnerabilityAcceptance.swift` | `RoamSwitch/VulnerabilityAcceptance.swift` |
 | `DependencySourceScan.swift` | `RoamSwitch/DependencySourceScan.swift` |
 | `ProxyAutoDiscoveryCheck.swift` | `RoamSwitch/ProxyAutoDiscoveryCheck.swift` |
+| `MCPServer.swift` | `RoamSwitch/MCPServer.swift` |
+| `ContainerImageMapCheck.swift` | `RoamSwitch/ContainerImageMapCheck.swift` |
+| `TrustedNetworkIdentityCheck.swift` | `RoamSwitch/TrustedNetworkIdentityCheck.swift` |
+| `NetworkIdentity.swift` | `RoamSwitch/NetworkIdentity.swift` |
+| `PackageCveScanDpkg.swift` | `RoamSwitch/PackageCveScanDpkg.swift` |
+| `DpkgVersion.swift` | `Shared/DpkgVersion.swift` |
+| `ApkVersion.swift` | `Shared/ApkVersion.swift` |
+| `ContainerImageScan.swift` | `RoamSwitch/ContainerImageScan.swift` |
+| `RansomwareProgramAllowlist.swift` | `Shared/RansomwareProgramAllowlist.swift` |
+| `UpstreamAdvisory.swift` | `Shared/UpstreamAdvisory.swift` |
+| `UpstreamAdvisoryEmbedded.swift` | `Shared/UpstreamAdvisoryEmbedded.swift` |
+| `UpstreamAdvisoryEmbeddedPostgresql.swift` | `Shared/UpstreamAdvisoryEmbeddedPostgresql.swift` |
+| `ContainerLayers.swift` | `Shared/ContainerLayers.swift` |
+| `ContainerVersionCheck.swift` | `Shared/ContainerVersionCheck.swift` |
 | `AgentCredentialFileCheck.swift` | `RoamSwitch/AgentCredentialFileCheck.swift` |
 | `DecoyPlacement.swift` | `RoamSwitch/DecoyPlacement.swift` |
 | `FeedUpdateStatus.swift` | `RoamSwitch/FeedUpdateStatus.swift` |
@@ -143,7 +156,6 @@ All files live in `Sources/roamswitch-mcp/`.
 | `AgentCheckLog.swift` | `RoamSwitch/AgentCheckLog.swift` |
 | `FwdEgressClassifier.swift` | `Shared/FwdEgressClassifier.swift` (from `Shared/`) |
 | `ExecAgentExfil.swift` | `Shared/ExecAgentExfil.swift` (from `Shared/`) |
-| `ESAuthBuild.swift` | `Shared/ESAuthBuild.swift` (from `Shared/`) |
 | `ESExtensionStatus.swift` | `Shared/ESExtensionStatus.swift` (from `Shared/`) |
 | `ESGuardRouteState.swift` | `Shared/ESGuardRouteState.swift` (from `Shared/`) |
 | `PacketPreroll.swift` | `Shared/PacketPreroll.swift` (from `Shared/`) |

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -347,7 +347,10 @@ final class SecurityHealthChecker {
         portListNotMeasuredYet: Bool = false,
         /// 設定のプリセットで切り替わる保護を点数に入れる(理想は最大セキュリティ)。`nil` なら入れない(OS の項目だけ)。
         /// アプリ本体と MCP が同じ点数になるよう、どちらも `PresetScore.Inputs.current(defaults:)` を渡す。
-        presetScore: PresetScore.Inputs? = nil
+        presetScore: PresetScore.Inputs? = nil,
+        /// いま接続しているネットワークのゲートウェイ MAC。登録済みネットワークと一致したとき、`trusted_network_identity` が
+        /// 登録時のリンクの記録を見る。`nil` なら対象外。登録の一覧は `defaults` から読む(アプリ本体も MCP も同じ値になる)。
+        currentGatewayMAC: String? = nil
     ) -> ComprehensiveSecurityReport {
         let health = checkHealth()
         func unmeasuredReason(_ id: String) -> String? {
@@ -436,6 +439,7 @@ final class SecurityHealthChecker {
 
         items.append(backupRecencyItem(now: Date()))
         items.append(packageCveExposureItem(now: Date()))
+        items.append(ContainerImageMapCheck.item(ContainerImageMapCheck.currentState()))
 
         // MARK: - 2. Network Defense (ネットワーク防御)
         // A network explicitly set to "信頼 (オープン)" is *meant* to have
@@ -605,6 +609,9 @@ final class SecurityHealthChecker {
 
         items.append(overlayExposureItem(listeningPorts: listeningPorts, portListNotMeasuredYet: portListNotMeasuredYet))
         items.append(SNMPExposure.item(SNMPExposure.readState()))
+        let registeredNetworks = defaults.data(forKey: "RoamSwitch.trustedNetworks")
+            .flatMap { try? JSONDecoder().decode([TrustedNetwork].self, from: $0) } ?? []
+        items.append(TrustedNetworkIdentityCheck.item(TrustedNetworkIdentityCheck.state(networks: registeredNetworks, gatewayMAC: currentGatewayMAC)))
 
         // MARK: - 4. Malware & Download Protection (マルウェア・ダウンロード保護)
         let isDownloadGuardEnabled = defaults.object(forKey: "RoamSwitch.WebMailDownloadGuardEnabled") == nil ? true : defaults.bool(forKey: "RoamSwitch.WebMailDownloadGuardEnabled")

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -36,6 +36,15 @@ enum PackageCveMapLanguagesData {
         """#,
         "maven": #"""
         {"mapVersion":"","ecosystem":"Maven","minScore":7.0,"entries":[]}
+        """#,
+        "alpine": #"""
+        {"mapVersion":"","ecosystem":"Alpine","minScore":7.0,"entries":[]}
+        """#,
+        "debian": #"""
+        {"mapVersion":"","ecosystem":"Debian","minScore":7.0,"entries":[]}
+        """#,
+        "ubuntu": #"""
+        {"mapVersion":"","ecosystem":"Ubuntu","minScore":7.0,"releases":{}}
         """#,
     ]
 

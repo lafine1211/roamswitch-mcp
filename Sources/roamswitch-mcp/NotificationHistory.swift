@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.2.6 (build 230).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -122,7 +122,8 @@ public enum NotificationHistory {
 
     /// Records one notification and prunes anything older than `retention`. `text` is the same title and body without
     /// a language; when it is not given, `textResolver` finds it from the rendered text.
-    public static func record(title: String, body: String, text: NotificationTexts? = nil, defaults: UserDefaults? = nil) {
+    /// `forward: false` keeps the entry in the history only: `recordObserver` (the opt-in forwarder) is not told. The default forwards, as before.
+    public static func record(title: String, body: String, text: NotificationTexts? = nil, defaults: UserDefaults? = nil, forward: Bool = true) {
         let text = text ?? textResolver?(title, body)
         let now = Date()
         // One thread at a time reads, adds and saves: alerts raised together (several detectors reacting to one event)
@@ -151,7 +152,7 @@ public enum NotificationHistory {
         entries.append(NotificationHistoryEntry(timestamp: stamp, title: title, body: body, text: text))
         save(entries, defaults)
         recordLock.unlock()
-        recordObserver?(title, body, text)
+        if forward { recordObserver?(title, body, text) }
     }
 
     private static let recordLock = NSLock()
