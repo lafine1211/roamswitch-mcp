@@ -3,12 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
+  # No pull_request: this is a public repository and the job runs on the owner's own Mac (a self-hosted runner),
+  # so the code of an outside pull request must never run there. The repository is a mirror; changes come from release.sh.
   workflow_dispatch:
 
 jobs:
   build-test:
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, rs-mac]
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
