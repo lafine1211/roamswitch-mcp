@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.1 (build 232).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -122,7 +122,7 @@ final class ListeningPortMonitor {
     /// 補えるが、この関数自体はそれをしない。
     func scanListeningPorts(runner: CommandRunner = SystemCommand.run) throws -> [ListeningPortInfo] {
         // stdout と stderr は同時に読む(片方を読み切るまでもう片方が詰まって lsof が止まるのを避ける)。
-        guard let out = runner("/usr/sbin/lsof", ["+c", "0", "-iTCP", "-sTCP:LISTEN", "-n", "-P"]) else {
+        guard let out = runner("/usr/sbin/lsof", ["-b", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-n", "-P"]) else {
             throw ScanFailure(reason: "launch: lsof could not be started")
         }
         return try interpretLsofResult(
@@ -166,7 +166,7 @@ final class ListeningPortMonitor {
     /// `scanListeningPorts()` so the many TCP-only consumers are unaffected.
     func scanUDPListeners() -> [ListeningPortInfo] {
         // 時間切れ(止まった lsof)は、起動できなかったときと同じ「取れなかった」(空)として返す。
-        guard let r = TimedProcess.run("/usr/sbin/lsof", ["+c", "0", "-iUDP", "-n", "-P"], timeout: Self.lsofTimeout), !r.timedOut else { return [] }
+        guard let r = TimedProcess.run("/usr/sbin/lsof", ["-b", "+c", "0", "-iUDP", "-n", "-P"], timeout: Self.lsofTimeout), !r.timedOut else { return [] }
         return parseLsofOutput(r.stdoutText, proto: "udp")
     }
 

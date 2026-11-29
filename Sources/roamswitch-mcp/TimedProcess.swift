@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.0 (build 231).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.1 (build 232).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -44,10 +44,13 @@ enum TimedProcess {
     ///   it, or is ended, never blocks the caller or raises SIGPIPE here). Without it stdin is `/dev/null`.
     /// - `mergeStderr`: stderr goes into the same pipe as stdout, in the order the program wrote them (what a caller that
     ///   used one `Pipe()` for both got before); `stderr` in the result is then empty.
+    /// - `onLaunch`: called with the process id as soon as the program has started. A program stuck in the kernel (on a
+    ///   volume that is being checked, for one) cannot be ended even with SIGKILL, so this call can return while it is
+    ///   still there; `SingleFlightProcess` uses the id to not start the next one on top of it.
     static func run(_ path: String, _ arguments: [String], environment: [String: String]? = nil,
                     input: Data? = nil, mergeStderr: Bool = false,
                     timeout: TimeInterval, outputLimit: Int = 8 << 20, stderrLimit: Int = TimedProcess.stderrKeep,
-                    grace: TimeInterval = 1.0) -> Result? {
+                    grace: TimeInterval = 1.0, onLaunch: ((Int32) -> Void)? = nil) -> Result? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = arguments
@@ -87,6 +90,7 @@ enum TimedProcess {
             if let inPipe { closeQuietly(inPipe) }
             return nil
         }
+        onLaunch?(p.processIdentifier)
         if let inPipe, let input { feed(input, to: inPipe) }
         let root = ChildProcessTree.entry(of: p.processIdentifier)?.identity
         var timedOut = false

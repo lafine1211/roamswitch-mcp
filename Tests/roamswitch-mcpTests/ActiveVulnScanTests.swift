@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.0 (build 231). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.1 (build 232). Do not edit here; see SYNC.md.
 
 import XCTest
 import Network
@@ -1026,6 +1026,8 @@ final class ActiveVulnScanTests: XCTestCase {
             seen = args
             return CommandOutput(status: 1, stdout: "", stderr: "")
         })
-        XCTAssertEqual(Array(seen.prefix(2)), ["+c", "0"])
+        // `-b` first (no kernel call that can wait on a volume that does not answer), then the full process names.
+        XCTAssertEqual(seen.first, "-b")
+        XCTAssertEqual(Array(seen.dropFirst().prefix(2)), ["+c", "0"])
     }
 }
