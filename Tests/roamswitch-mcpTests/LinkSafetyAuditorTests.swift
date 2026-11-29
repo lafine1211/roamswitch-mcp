@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.1 (build 232). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.2 (build 233). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -130,6 +130,19 @@ final class LinkSafetyAuditorTests: XCTestCase {
             XCTAssertFalse(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
         }
         for host in ["login-line.example.net", "line.verify.example.net", "line-support.example.com"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertTrue(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+    }
+
+    func testSubdomainSpoofing_applePushAndPasskeyRelayNamesAreNotFlagged() {
+        // Apple のプッシュ通知、Web の通知、パスキーの中継の名前(Akamai の DNS 上の Apple の名前)。
+        for host in ["webcourier-vs.push-apple.com.akadns.net", "push-apple.com.akadns.net"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertFalse(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+        // 同じ語でも、誰でも登録できる名前の下にあるものは、これまでどおり見つける。
+        for host in ["push-apple.com.akadns.net.example.top", "push-apple.com.example.net", "apple.com.akadns.example.com"] {
             let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
             XCTAssertTrue(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
         }

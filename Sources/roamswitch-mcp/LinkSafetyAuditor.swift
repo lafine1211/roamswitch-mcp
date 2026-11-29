@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.1 (build 232).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.2 (build 233).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -516,6 +516,9 @@ public final class LinkSafetyAuditor {
     /// フィッシングページが添える語(`login-line.example.net`)と一緒のときだけ数える。
     private let ambiguousBrandKeywords: Set<String> = ["line"]
 
+    /// ブランド名が、本物の名前の中に入っている置き場(ブランド自身が作る名前だけを入れる)。
+    private let officialBrandInfrastructure: [String] = ["push-apple.com.akadns.net"]
+
     /// ブランド名の隣に、フィッシングページが置く語。
     private let phishingPageWords: Set<String> = [
         "security", "secure", "support", "verify", "verification", "login", "signin", "account", "update",
@@ -527,6 +530,9 @@ public final class LinkSafetyAuditor {
     private func detectSubdomainSpoofing(host: String) -> String? {
         let parts = host.split(separator: ".")
         guard parts.count >= 3 else { return nil }
+        // Apple の名前を、Akamai の DNS に置いたもの。誰でも登録できる名前ではなく、Apple と Akamai が作る。
+        // `webcourier-vs.push-apple.com.akadns.net` は、Apple のプッシュ通知、Web の通知、パスキーの中継に使われる。
+        if officialBrandInfrastructure.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return nil }
 
         let actualDomainAndTLD = parts.suffix(2).joined(separator: ".")
         var words = Set<String>()
