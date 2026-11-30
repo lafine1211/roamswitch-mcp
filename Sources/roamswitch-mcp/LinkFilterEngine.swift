@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.2 (build 233).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -404,11 +404,167 @@ public final class LinkFilterEngine {
     static func isBrandComboSquat(_ host: String) -> Bool {
         let label = (host.split(separator: ".").first.map(String.init) ?? host).lowercased()
         guard !protectedBrands.contains(label) else { return false }
+        // 名前がブランド自身のドメインの下にあるなら、ブランドの名前の組み合わせは、そのブランドのもの
+        // (`applepay-ingestionservice-ext.apple.com` は Apple Pay の実在のホスト)。
+        guard !isOfficialBrandName(host.lowercased()) else { return false }
         // Skeleton-fold first so an ASCII-confusable combo (`amaz0n-support`)
         // is caught too, not just an exact-spelling one.
         let skel = skeleton(label)
         guard comboSquatEligibleBrandSkeletons.contains(where: { skel.contains($0) }) else { return false }
         return comboSquatWords.contains { skel.contains($0) }
+    }
+
+    /// ブランド自身が持つドメイン(Linux の公式の一覧と同じ考え方。DNS の NS とレジストラで、ブランドのものと確かめたものだけ)。
+    /// この下の名前は、ブランドの名前を含んでいても、ブランドのものである。
+    static let officialBrandDomains: [String] = [
+        "apple.com",
+        "icloud.com",
+        "apple-cloudkit.com",
+        "cdn-apple.com",
+        "mzstatic.com",
+        "push-apple.com.akadns.net",
+        "dual-s-msedge.net",
+        "google.com",
+        "youtube.com",
+        "googleapis.com",
+        "gstatic.com",
+        "googleusercontent.com",
+        "withgoogle.com",
+        "google.co.jp",
+        "goo.gl",
+        "microsoft.com",
+        "microsoftonline.com",
+        "live.com",
+        "office.com",
+        "cloud.microsoft",
+        "office365.com",
+        "windows.net",
+        "azure.com",
+        "azureedge.net",
+        "msn.com",
+        "msftauth.net",
+        "paypal.com",
+        "paypalobjects.com",
+        "amazon.com",
+        "amazon.co.jp",
+        "amazonaws.com",
+        "awsstatic.com",
+        "media-amazon.com",
+        "ssl-images-amazon.com",
+        "images-amazon.com",
+        "primevideo.com",
+        "a2z.com",
+        "netflix.com",
+        "nflxext.com",
+        "nflximg.net",
+        "nflxvideo.net",
+        "facebook.com",
+        "fbcdn.net",
+        "fb.com",
+        "instagram.com",
+        "cdninstagram.com",
+        "whatsapp.com",
+        "whatsapp.net",
+        "linkedin.com",
+        "licdn.com",
+        "line.me",
+        "line-scdn.net",
+        "line-apps.com",
+        "naver.jp",
+        "yahoo.co.jp",
+        "yahoo.com",
+        "yimg.jp",
+        "yahooapis.jp",
+        "rakuten.co.jp",
+        "rakuten.com",
+        "r10s.jp",
+        "rakuten-card.co.jp",
+        "binance.com",
+        "coinbase.com",
+        "smbc.co.jp",
+        "smbc-card.com",
+        "mufg.jp",
+        "bk.mufg.jp",
+        "mizuhobank.co.jp",
+        "japanpost.jp",
+        "jp-bank.japanpost.jp",
+        "paypay.ne.jp",
+        "mercari.com",
+        "mercari.jp",
+        "kuronekoyamato.co.jp",
+        "sagawa-exp.co.jp",
+        "nexco-central.co.jp",
+        "docomo.ne.jp",
+        "softbank.jp",
+        "au.com",
+        "nta.go.jp",
+        "e-tax.nta.go.jp",
+        "apple-dns.net",
+        "apple-dns.cn",
+        "apple-mapkit.com",
+        "apple-livephotoskit.com",
+        "amazon-adsystem.com",
+        "amazon-dss.com",
+        "ssl-images-amazon.cn",
+        "assoc-amazon.com",
+        "assoc-amazon.de",
+        "assoc-amazon.jp",
+        "assoc-amazon.fr",
+        "assoc-amazon.co.uk",
+        "google-analytics.com",
+        "microsoft365.com",
+        "s-microsoft.com",
+        "facebook-hardware.com",
+        "rakuten-bank.co.jp",
+        "rakuten-bank.net",
+        "rakuten-sec.co.jp",
+        "rakuten-sec.net",
+        "rakuten-card.jp",
+        "rakuten-wallet.co.jp",
+        "rakuten-edy.co.jp",
+        "rakuten-life.co.jp",
+        "rakuten-sonpo.co.jp",
+        "rakuten-insurance.co.jp",
+        "rakuten-static.com",
+        "rakuten-drive.com",
+        "rakuten.ad.jp",
+        "paypay-card.co.jp",
+        "paypay-bank.co.jp",
+        "paypay-sec.co.jp",
+        "paypay-corp.co.jp",
+        "paypay-insurance.co.jp",
+        "paypal-community.com",
+        "paypal-ads.com",
+        "paypal-corp.com",
+        "paypal-mktg.com",
+        "paypal-status.com",
+        "mercari-shops.com",
+        "mercari-shops-static.com",
+        "mizuho-fg.co.jp",
+        "mizuho-tb.co.jp",
+        "mizuho-re.co.jp",
+        "mizuho-rt.co.jp",
+        "mizuho-ir.co.jp",
+        "yamato-hd.co.jp",
+        "googleadservices.com",
+        "googletagservices.com",
+        "applemediaservices.com",
+        "amazonwebservices.com",
+        "aaplimg.com",
+    ]
+
+    /// 公式のドメインの下でも、クラウドの利用者が自分で名前を決められる場所。ここの名前は、利用者のもので、ブランドのものではない
+    /// (`paypal-support.azureedge.net` は、公式の名前ではない)。
+    static let customerNamedSuffixes: [String] = [
+        "windows.net", "azure.com", "azureedge.net", "amazonaws.com",
+        "googleusercontent.com", "googleapis.com", "withgoogle.com",
+    ]
+
+    /// `host`(小文字)が、ブランド自身のドメイン、またはその下の名前か。利用者が名前を決める場所は含めない。
+    static func isOfficialBrandName(_ host: String) -> Bool {
+        func under(_ d: String) -> Bool { host == d || host.hasSuffix("." + d) }
+        if customerNamedSuffixes.contains(where: under) { return false }
+        return officialBrandDomains.contains(where: under)
     }
 
     private static let protectedBrands: Set<String> = [

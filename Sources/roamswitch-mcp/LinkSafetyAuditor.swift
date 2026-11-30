@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.2 (build 233).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -517,7 +517,7 @@ public final class LinkSafetyAuditor {
     private let ambiguousBrandKeywords: Set<String> = ["line"]
 
     /// ブランド名が、本物の名前の中に入っている置き場(ブランド自身が作る名前だけを入れる)。
-    private let officialBrandInfrastructure: [String] = ["push-apple.com.akadns.net"]
+    private let officialBrandInfrastructure: [String] = ["push-apple.com.akadns.net", "dual-s-msedge.net"]
 
     /// ブランド名の隣に、フィッシングページが置く語。
     private let phishingPageWords: Set<String> = [
@@ -527,16 +527,27 @@ public final class LinkSafetyAuditor {
 
     /// サブドメインの部分に、ブランド名が「1つの語として」あるか。語は ASCII の英字の連なりで、`.` や `-` や数字で区切る。
     /// `online` や `pipeline` は `line` を含むだけで、ブランドではない(部分一致にしない)。
+    private static let countrySecondLevelLabels: Set<String> = ["co", "com", "net", "org", "ac", "or", "ne", "go", "gov", "edu", "ltd"]
+
     private func detectSubdomainSpoofing(host: String) -> String? {
         let parts = host.split(separator: ".")
         guard parts.count >= 3 else { return nil }
         // Apple の名前を、Akamai の DNS に置いたもの。誰でも登録できる名前ではなく、Apple と Akamai が作る。
         // `webcourier-vs.push-apple.com.akadns.net` は、Apple のプッシュ通知、Web の通知、パスキーの中継に使われる。
+        // `dual-s-msedge.net` は Microsoft の配信網で、`teams.office.com` の CNAME の行き先
+        // (`teams-office-com.s-0005.dual-s-msedge.net`)。Teams の会議で `teams-cloud-microsoft.s-0005.dual-s-msedge.net` が出る。
         if officialBrandInfrastructure.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return nil }
 
-        let actualDomainAndTLD = parts.suffix(2).joined(separator: ".")
+        // 国が国コードの下に置く 2 段目(`co.jp`、`com.au`、`co.uk`)があるときは、登録された名前は 3 つ目までになる。
+        // 2 つ目までとすると、`screen.rakuten.co.jp` や `jobs.amazon.co.za` の `rakuten` や `amazon` が、
+        // 公式のドメインの名前ではなく、`co.jp` の下のサブドメインの語に数えられる(Umbrella 上位 100 万の名前で 1,800 件近く)。
+        let isCountrySecondLevel = parts.count >= 3
+            && parts[parts.count - 1].count == 2
+            && Self.countrySecondLevelLabels.contains(String(parts[parts.count - 2]))
+        let registeredLabelCount = isCountrySecondLevel ? 3 : 2
+        let actualDomainAndTLD = parts.suffix(registeredLabelCount).joined(separator: ".")
         var words = Set<String>()
-        for label in parts.dropLast(2) {
+        for label in parts.dropLast(registeredLabelCount) {
             for word in label.split(whereSeparator: { !($0.isASCII && $0.isLetter) }) {
                 words.insert(word.lowercased())
             }

@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.2 (build 233). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -143,6 +143,31 @@ final class LinkSafetyAuditorTests: XCTestCase {
         }
         // 同じ語でも、誰でも登録できる名前の下にあるものは、これまでどおり見つける。
         for host in ["push-apple.com.akadns.net.example.top", "push-apple.com.example.net", "apple.com.akadns.example.com"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertTrue(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+    }
+
+    func testSubdomainSpoofing_microsoftEdgeNetworkNamesInATeamsCallAreNotFlagged() {
+        for host in ["teams-cloud-microsoft.s-0005.dual-s-msedge.net", "teams-office-com.s-0005.dual-s-msedge.net"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertFalse(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+        // 同じ語でも、誰でも登録できる名前の下にあるものは、これまでどおり見つける。
+        for host in ["teams-cloud-microsoft.s-0005.dual-s-msedge.net.example.top", "teams-cloud-microsoft.example-msedge.net"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertTrue(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+    }
+
+    func testSubdomainSpoofing_aBrandsOwnNameUnderACountrySuffixIsNotASubdomainWord() {
+        // `rakuten.co.jp` の下の名前や `amazon.co.za` の下の名前は、その会社の登録した名前。
+        for host in ["screen.rakuten.co.jp", "jobs.amazon.co.za", "frontier.amazon.com.au", "api.yahoo.co.jp", "www.google.com.br"] {
+            let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
+            XCTAssertFalse(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
+        }
+        // 他人が登録した名前の下に、ブランドの語を置いたものは、国コードの下でも見つける。
+        for host in ["amazon.verify-account.example.co.jp", "apple.com.verify.example.co.uk", "login.paypal.example.com.au"] {
             let report = LinkSafetyAuditor.shared.analyzeURL("https://\(host)/")
             XCTAssertTrue(report.riskFactors.contains { $0.kind == .brandSubdomainSpoofing }, host)
         }
