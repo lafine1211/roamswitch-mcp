@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import Foundation
 @testable import roamswitch_mcp
@@ -8,6 +8,8 @@ import Foundation
 struct StubOverlayExposureSource: OverlayExposureSource {
     var state: OverlayExposure.TailscaleState = .notInstalled
     var programs: Set<String>? = []
+    var filter: OverlayExposure.ReceivedRules?
     func tailscale() -> OverlayExposure.TailscaleState { state }
     func programNames() -> Set<String>? { programs }
+    func packetFilter() -> OverlayExposure.ReceivedRules? { filter }
 }

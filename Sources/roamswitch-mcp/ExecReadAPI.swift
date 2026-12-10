@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -216,7 +216,7 @@ public enum ExecReadService {
 public enum ExecMCPMailbox {
     public struct Request: Codable, Equatable {
         public var id: String
-        /// "search" | "tree"
+        /// "search" | "tree" | "frozen"
         public var op: String
         public var search: ExecSearchRequest?
         public var tree: ExecProcessTreeRequest?
@@ -232,6 +232,23 @@ public enum ExecMCPMailbox {
         }
     }
 
+    /// One process the helper holds paused (SIGSTOP), as the app tells the MCP server (op `frozen`). The path is already cleaned.
+    public struct FrozenItem: Codable, Equatable {
+        public var pid: Int32
+        public var path: String
+        /// Unix epoch seconds.
+        public var frozenAt: Double
+        /// True while the pause is not yet confirmed (the helper wrote the entry before the signal).
+        public var pending: Bool
+
+        public init(pid: Int32, path: String, frozenAt: Double, pending: Bool) {
+            self.pid = pid
+            self.path = path
+            self.frozenAt = frozenAt
+            self.pending = pending
+        }
+    }
+
     public struct Response: Codable, Equatable {
         public var id: String
         public var ok: Bool
@@ -239,18 +256,24 @@ public enum ExecMCPMailbox {
         public var error: String?
         public var search: ExecSearchReply?
         public var tree: ExecProcessTreeReply?
+        /// The answer to op `frozen`: the processes the helper holds paused, oldest first, at most `maxFrozenItems`.
+        public var frozen: [FrozenItem]?
 
-        public init(id: String, ok: Bool, error: String? = nil, search: ExecSearchReply? = nil, tree: ExecProcessTreeReply? = nil) {
+        public init(id: String, ok: Bool, error: String? = nil, search: ExecSearchReply? = nil, tree: ExecProcessTreeReply? = nil,
+                    frozen: [FrozenItem]? = nil) {
             self.id = id
             self.ok = ok
             self.error = error
             self.search = search
             self.tree = tree
+            self.frozen = frozen
         }
     }
 
     /// How long the MCP server waits for the app to answer.
     public static let waitSecs: Double = 8
+    /// The most paused processes one answer lists (the helper's ledger holds 256).
+    public static let maxFrozenItems = 64
     /// Requests older than this are discarded unanswered.
     public static let staleSecs: Double = 30
     /// Tolerated clock difference between the writer and the claimer.

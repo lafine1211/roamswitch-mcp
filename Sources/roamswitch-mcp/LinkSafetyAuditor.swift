@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -13,7 +13,7 @@ public enum LinkRiskLevel: String, Codable, Equatable {
 
     public var label: String {
         switch self {
-        case .safe: return loc("安全 (Low Risk)")
+        case .safe: return loc("明らかな危険なし (Low Risk)")
         case .caution: return loc("注意 (Suspicious)")
         case .dangerous: return loc("危険 (High Risk)")
         }
@@ -46,6 +46,20 @@ public enum LinkRiskFactorKind: String, Codable, Equatable {
     case redirectToInternal
     /// リダイレクトを追跡できなかった(接続できない、プロキシが必須の環境、名前が引けない)。安全とは言えない。
     case redirectNotTraced
+    /// 使い捨てメールアドレス（Disposable Email）のドメイン。
+    case disposableEmailDomain
+    /// 自動生成・ボット風のメールアドレスのローカル部（末尾にランダム数字など）。
+    case suspiciousEmailLocalPart
+    /// メールドメインに MX レコードがない。
+    case emailNoMX
+    /// メールドメインに SPF レコード（v=spf1）がない。
+    case emailNoSPF
+    /// メールドメインに DMARC レコード（v=dmarc1）がない。
+    case emailNoDMARC
+    /// 発行から7日以内の新しいTLS証明書（他のリスク要因と重なる場合の補助シグナル）。
+    case recentlyIssuedCertificate
+    /// メールドメインのDNS問い合わせ（MX・SPF・DMARC）が失敗し、評価していない。「記録がない」とは別。
+    case emailDNSNotChecked
 }
 
 public struct LinkRiskFactor: Identifiable, Codable, Equatable {
@@ -120,6 +134,17 @@ public enum LinkGuardMode: String, CaseIterable, Codable {
 }
 
 public extension LinkAuditReport {
+    /// True when the diagnosed input was an email address (`mailto:local@domain`).
+    var isEmailAddress: Bool {
+        finalURLString.lowercased().hasPrefix("mailto:")
+    }
+
+    /// True when static checks found no issues, but redirect tracing could not connect,
+    /// so safety is genuinely unknown rather than scored.
+    var isUnverifiedRedirectOnly: Bool {
+        !riskFactors.isEmpty && riskFactors.allSatisfy { $0.kind == .redirectNotTraced || $0.kind == .emailDNSNotChecked }
+    }
+
     /// Only a Unicode/Punycode **homograph** host is ever `.block` from
     /// heuristics alone (matching Linux: feed hit OR brand homograph).
     /// Brand-in-subdomain impersonation, high-risk TLDs, etc. are `.warn`.
@@ -245,7 +270,8 @@ public final class LinkSafetyAuditor {
 
     private let highRiskTLDs: Set<String> = [
         "xyz", "top", "work", "click", "tk", "ml", "ga", "cf", "gq",
-        "buzz", "fit", "rest", "surf", "casa", "bar", "icu", "cam"
+        "buzz", "fit", "rest", "surf", "casa", "bar", "icu", "cam",
+        "online", "site", "shop", "cfd", "sbs", "vip"
     ]
 
     private let targetBrandKeywords: [String] = [
@@ -255,14 +281,32 @@ public final class LinkSafetyAuditor {
     ]
 
     /// 行き先を隠す短縮URLのサービス。接続せずに、行き先を読むことはできない。
-    private let urlShorteners: [String] = [
+    /// Also the names the check before a link opens looks up once (`ShortLink`). The Linux edition has the same (`URL_SHORTENERS`).
+    /// What a short link takes off the score while its target is not known.
+    static let shortenerPenalty = 25
+
+    static let urlShorteners: [String] = [
         "bit.ly", "t.co", "tinyurl.com", "ow.ly", "is.gd", "buff.ly", "cutt.ly", "rebrand.ly", "shorturl.at",
-        "t.ly", "rb.gy", "lnkd.in", "s.id", "tiny.cc", "bl.ink", "v.gd", "x.gd", "qr.ae", "shorte.st", "adf.ly"
+        "t.ly", "rb.gy", "lnkd.in", "s.id", "tiny.cc", "bl.ink", "v.gd", "x.gd", "qr.ae", "shorte.st", "adf.ly",
+        // The short links of QR Code Generator's dynamic QR codes (q-r.to resolves to the same addresses as qrco.de).
+        "qrco.de", "q-r.to"
     ]
 
     private let suspiciousPathKeywords: [String] = [
         "verify", "login", "signin", "account-update", "secure-login",
         "confirm-identity", "password-reset", "auth-check", "billing-update"
+    ]
+
+    private let disposableEmailDomains: Set<String> = [
+        "mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com",
+        "temp-mail.org", "yopmail.com", "throwaway.email", "sharklasers.com",
+        "trashmail.com", "getnada.com", "maildrop.cc", "dispostable.com",
+        "mohmal.com", "burnermail.io", "mailnesia.com", "fakeinbox.com",
+        "tempr.email", "emailondeck.com"
+    ]
+
+    private let highRiskSecondLevelDomains: Set<String> = [
+        "my.id", "biz.id", "web.id"
     ]
 
     // MARK: - Synchronous Analysis (Offline / Fast)
@@ -287,7 +331,63 @@ public final class LinkSafetyAuditor {
         return s
     }
 
+    static func parseEmailAddress(_ input: String) -> (local: String, domain: String)? {
+        var s = Self.refang(input)
+        if s.lowercased().hasPrefix("mailto:") {
+            s = String(s.dropFirst(7))
+            if let q = s.firstIndex(of: "?") {
+                s = String(s[..<q])
+            }
+        } else if s.contains("://") || s.contains("/") {
+            return nil
+        }
+        let parts = s.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let local = String(parts[0])
+        let domain = String(parts[1]).lowercased()
+        guard !local.isEmpty, !domain.isEmpty,
+              !local.contains(where: \.isWhitespace),
+              !domain.contains(where: \.isWhitespace),
+              domain.contains("."),
+              !domain.contains(":") else {
+            return nil
+        }
+        return (local, domain)
+    }
+
+    static func isSuspiciousEmailLocalPart(_ local: String) -> Bool {
+        let chars = Array(local)
+        var idx = chars.count
+        while idx > 0, chars[idx - 1].isASCII && chars[idx - 1].isNumber {
+            idx -= 1
+        }
+        let trailingDigitsCount = chars.count - idx
+        if trailingDigitsCount >= 4 && idx > 0 {
+            let prefixHasLetter = chars[..<idx].contains { $0.isASCII && $0.isLetter }
+            if prefixHasLetter {
+                if trailingDigitsCount == 4, let year = Int(String(chars[idx...])), (1940...2029).contains(year) {
+                    // Likely a birth or calendar year, not a random suffix.
+                } else {
+                    return true
+                }
+            }
+        }
+        let digitCount = chars.filter { $0.isASCII && $0.isNumber }.count
+        if chars.count >= 8 && digitCount * 2 > chars.count {
+            return true
+        }
+        let hasSep = chars.contains { $0 == "." || $0 == "-" || $0 == "_" }
+        let hasLetter = chars.contains { $0.isASCII && $0.isLetter }
+        if chars.count >= 20 && !hasSep && hasLetter && digitCount > 0 {
+            return true
+        }
+        return false
+    }
+
     public func analyzeURL(_ urlString: String) -> LinkAuditReport {
+        if let email = Self.parseEmailAddress(urlString) {
+            return analyzeEmail(original: urlString, local: email.local, domain: email.domain)
+        }
         let trimmed = Self.refang(urlString)
         let normalized = trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") ? trimmed : "https://" + trimmed
 
@@ -386,12 +486,13 @@ public final class LinkSafetyAuditor {
             ))
         }
 
-        // 4b. 短縮URL(行き先が分からない)
-        if urlShorteners.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
-            penaltyScore += 25
+        // 4b. 短縮URL(行き先が分からない)。The analysis here does not follow it; the redirect-following variant
+        // (`analyzeURLWithRedirects`) drops this factor once the target is known, or says the target could not be traced.
+        if Self.urlShorteners.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            penaltyScore += Self.shortenerPenalty
             riskFactors.append(LinkRiskFactor(
                 title: loc("短縮URLです(行き先が分かりません)"),
-                detail: loc("この診断は通信しないので、短縮URLの行き先を調べられません。短縮URLは、危険なサイトへの誘導にも使われます。送り主に心当たりがなければ、開かないでください。"),
+                detail: loc("短縮URLの行き先はURLからは分かりません(この確認は行き先を追いません)。短縮URLは危険なサイトへの誘導にも使われます。送り主に心当たりがなければ、開かないでください。"),
                 isSevere: false,
                 kind: .urlShortener
             ))
@@ -466,6 +567,112 @@ public final class LinkSafetyAuditor {
             riskLevel: riskLevel,
             riskFactors: riskFactors,
             isHTTPS: isHTTPS
+        )
+    }
+
+    private func analyzeEmail(original: String, local: String, domain: String) -> LinkAuditReport {
+        var riskFactors: [LinkRiskFactor] = []
+        var penaltyScore = 0
+
+        if !isIPAddress(domain), threatFeedLookup(domain) {
+            penaltyScore += 60
+            riskFactors.append(LinkRiskFactor(
+                title: loc("脅威フィードに載っているドメイン"),
+                detail: loc("このドメイン（または親ドメイン）は、このMacにあるフィッシング・脅威フィードに載っています。開かないでください。照合はMac内のファイルを読むだけで、URLを外部へ送信することはありません。"),
+                isSevere: true,
+                kind: .threatFeed
+            ))
+        }
+
+        if domain.hasPrefix("xn--") || containsNonASCII(domain) {
+            penaltyScore += 50
+            riskFactors.append(LinkRiskFactor(
+                title: loc("ホモグラフ攻撃の疑い (Unicode偽装ドメイン)"),
+                detail: loc("見た目が正規ドメインに酷似したキリル文字やPunycode（xn--）が使用されている詐欺ドメインの疑いがあります。"),
+                isSevere: true,
+                kind: .homograph
+            ))
+        }
+
+        if let spoofedBrand = detectSubdomainSpoofing(host: domain) {
+            penaltyScore += 50
+            riskFactors.append(LinkRiskFactor(
+                title: String(format: loc("ブランド名偽装の疑い (%@)"), spoofedBrand),
+                detail: String(format: loc("「%@」の正規ドメインではなく、サブドメインにブランド名を含めたフィッシングドメインです。"), spoofedBrand),
+                isSevere: true,
+                kind: .brandSubdomainSpoofing
+            ))
+        }
+
+        if LinkFilterEngine.isBrandComboSquat(domain) {
+            penaltyScore += 45
+            riskFactors.append(LinkRiskFactor(
+                title: loc("ブランド名に「secure」「login」などの語を足した非公式ドメイン"),
+                detail: loc("ブランド名を、そのまま、または数字や似た文字に置き換えて書き、「secure」「login」などの語を足した形です。フィッシング詐欺サイトの可能性が高いです。"),
+                isSevere: true,
+                kind: .brandComboSquat
+            ))
+        }
+
+        if disposableEmailDomains.contains(where: { domain == $0 || domain.hasSuffix("." + $0) }) {
+            penaltyScore += 35
+            riskFactors.append(LinkRiskFactor(
+                title: loc("使い捨てメールアドレスのドメイン"),
+                detail: loc("一時的な使い捨てメールサービスとして知られるドメインです。正規の法人連絡先としては不自然で、スパムやフィッシングで悪用されます。"),
+                isSevere: false,
+                kind: .disposableEmailDomain
+            ))
+        }
+
+        let tld = (domain as NSString).pathExtension.lowercased()
+        if let sld = highRiskSecondLevelDomains.first(where: { domain == $0 || domain.hasSuffix("." + $0) }) {
+            penaltyScore += 30
+            riskFactors.append(LinkRiskFactor(
+                title: String(format: loc("高リスクドメイン (.%@)"), sld),
+                detail: String(format: loc("スパム・使い捨てメール・フィッシングで頻繁に悪用されるドメインゾーン（.%@）です。"), sld),
+                isSevere: false,
+                kind: .highRiskTLD
+            ))
+        } else if highRiskTLDs.contains(tld) {
+            penaltyScore += 30
+            riskFactors.append(LinkRiskFactor(
+                title: String(format: loc("高リスクTLD (.%@)"), tld),
+                detail: String(format: loc("フィッシング詐欺やスパムメールで頻繁に悪用されるドメイン末尾（.%@）です。"), tld),
+                isSevere: false,
+                kind: .highRiskTLD
+            ))
+        }
+
+        if Self.isSuspiciousEmailLocalPart(local) {
+            penaltyScore += 15
+            riskFactors.append(LinkRiskFactor(
+                title: loc("自動生成・ボット風のメールアドレス（ローカル部）"),
+                detail: loc("ユーザー名末尾の連続した数字やランダムな文字列など、使い捨てアカウントや自動生成ボットに多いパターンです。"),
+                isSevere: false,
+                kind: .suspiciousEmailLocalPart
+            ))
+        }
+
+        let calculatedScore = max(0, 100 - penaltyScore)
+        let hasSevere = riskFactors.contains { $0.isSevere }
+        let riskLevel: LinkRiskLevel
+        if calculatedScore >= 80 && riskFactors.isEmpty {
+            riskLevel = .safe
+        } else if hasSevere || calculatedScore < 50 {
+            riskLevel = .dangerous
+        } else {
+            riskLevel = .caution
+        }
+
+        return LinkAuditReport(
+            originalURLString: original,
+            finalURLString: "mailto:\(local)@\(domain)",
+            redirectChain: [],
+            domain: domain,
+            score: calculatedScore,
+            riskLevel: riskLevel,
+            riskFactors: riskFactors,
+            isHTTPS: false
         )
     }
 

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -126,6 +126,8 @@ enum RansomwareProgramAllowlist {
     static func matches(_ entry: RansomwareAllowedProgram, realPath: String, identity: RansomwareProgramIdentity) -> Bool {
         guard entry.path == realPath else { return false }
         if refusal(path: realPath, realPath: realPath) != nil { return false }
+        // The name the signature gives too: a copy of Homebrew's bash renamed `upd` keeps `bash-<hash>` (fix/mac-name-trust-2).
+        if let sid = identity.signingID, !sid.isEmpty, refusalForName(SignedProgramName.of(signingID: sid)) != nil { return false }
         switch entry.kind {
         case "team":
             guard let team = entry.teamID, !team.isEmpty, let sid = entry.signingID, !sid.isEmpty,
@@ -155,6 +157,7 @@ enum RansomwareProgramAllowlist {
         guard realPath.hasPrefix("/"), !realPath.split(separator: "/").contains(".."),
               realPath.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return .failure(.invalidPath) }
         if identity.platform { return .failure(.applePlatform) }
+        if let sid = identity.signingID, !sid.isEmpty, let r = refusalForName(SignedProgramName.of(signingID: sid)) { return .failure(r) }
         guard identity.valid else { return .failure(.invalidSignature) }
         var kind: String
         var entry = RansomwareAllowedProgram(path: realPath, name: (realPath as NSString).lastPathComponent, kind: "", teamID: nil,

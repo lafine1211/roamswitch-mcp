@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -798,7 +798,7 @@ extension GuardReaderHealthStore {
         "lockfileTamperGuard": Requirements(pro: true, helper: .none),
         "npmSupplyWatch": Requirements(pro: true, helper: .none),                    // the comparison and the notice are Pro
         "dependencyWatch": Requirements(pro: true, helper: .none),                   // the comparison and the notice are Pro
-        "configRegressionNotice": Requirements(pro: true, helper: .none),            // the notice is Pro (the history is recorded for everyone)
+        "configRegressionNotice": Requirements(pro: false, helper: .none),           // the notice is told to every user (the history is recorded for everyone)
         "persistenceMonitor": Requirements(pro: true, helper: .none),
         "gatewayARPLock": Requirements(pro: true, helper: .required),                // the helper sets the static entry
         "scheduledLogAudit": Requirements(pro: true, helper: .none),

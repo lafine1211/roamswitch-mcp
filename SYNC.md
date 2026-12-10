@@ -146,6 +146,8 @@ All files live in `Sources/roamswitch-mcp/`.
 | `IncidentChain.swift` | `RoamSwitch/IncidentChain.swift` |
 | `SystemTimeline.swift` | `RoamSwitch/SystemTimeline.swift` |
 | `AtomicFile.swift` | `Shared/AtomicFile.swift` (from `Shared/`) |
+| `ProtectedSettingsFile.swift` | `Shared/ProtectedSettingsFile.swift` (from `Shared/`) |
+| `ProgramIdentity.swift` | `Shared/ProgramIdentity.swift` (from `Shared/`) |
 | `ActionJournal.swift` | `Shared/ActionJournal.swift` (from `Shared/`) |
 | `MCPCompanionTools.swift` | `RoamSwitch/MCPCompanionTools.swift` |
 | `CriticalPathFimTargets.swift` | `Shared/CriticalPathFimTargets.swift` (from `Shared/`) |
@@ -161,9 +163,25 @@ All files live in `Sources/roamswitch-mcp/`.
 | `PacketPreroll.swift` | `Shared/PacketPreroll.swift` (from `Shared/`) |
 | `ProtectionPresetText.swift` | `RoamSwitch/ProtectionPresetText.swift` |
 | `PresetScore.swift` | `RoamSwitch/PresetScore.swift` |
+| `ProtectionPreset.swift` | `RoamSwitch/ProtectionPreset.swift` |
+| `LogAuditFindings.swift` | `RoamSwitch/LogAuditFindings.swift` |
+| `LogAuditKind.swift` | `RoamSwitch/LogAuditKind.swift` |
+| `SecureDNSReach.swift` | `RoamSwitch/SecureDNSReach.swift` |
+| `LinkRedirectTrace.swift` | `RoamSwitch/LinkRedirectTrace.swift` |
+| `FwdEgressGuard.swift` | `RoamSwitch/FwdEgressGuard.swift` |
+| `EventForwardFormat.swift` | `RoamSwitch/EventForwardFormat.swift` |
+| `ChildProcessTree.swift` | `Shared/ChildProcessTree.swift` (from `Shared/`) |
+| `ESDropAccounting.swift` | `Shared/ESDropAccounting.swift` (from `Shared/`) |
+| `FileActorModel.swift` | `Shared/FileActorModel.swift` (from `Shared/`) |
+| `LinkEventsMirror.swift` | `Shared/LinkEventsMirror.swift` (from `Shared/`) |
+| `TimedProcess.swift` | `Shared/TimedProcess.swift` (from `Shared/`) |
+| `SensorStateMirror.swift` | `Shared/SensorStateMirror.swift` (from `Shared/`) |
+| `GuardInputLoss.swift` | `Shared/GuardInputLoss.swift` (from `Shared/`) |
+| `BeaconPeriodicity.swift` | `Shared/BeaconPeriodicity.swift` (from `Shared/`) |
+| `OutboundScanTracker.swift` | `Shared/OutboundScanTracker.swift` (from `Shared/`) |
 
 This is exactly the source set the app compiles into its `RoamSwitchMCPServer` target
-(see `project.yml` in the app repo). Twenty-three of the files come from the app's `Shared/` folder
+(see `project.yml` in the app repo). 47 of the files come from the app's `Shared/` folder
 (compiled into the app and the privileged helper too); the sync script keeps them in its `SHARED`
 list, the three that only the `RoamSwitchMCPServer/` folder holds (`main`, `AgentCheckCommand`,
 `AgentCheckUsage`) in its `SERVER_ONLY` list, and everything else in its `CORE` list. `Localizable.xcstrings` is also in that target but is

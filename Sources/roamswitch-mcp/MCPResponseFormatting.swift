@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -495,6 +495,39 @@ public struct MCPCanaryStatusPayload: Codable, Equatable, MCPUnreadableRecordPay
     /// `unreadableMessage` (in the app's language) is present only then.
     public var unreadable: Bool = false
     public var unreadableMessage: String? = nil
+    /// The processes the helper is holding paused (SIGSTOP) after a detection, and how to release them. nil when the app did not answer
+    /// (see `MCPPausedProcessesPayload.unavailableReason`).
+    public var pausedProcesses: MCPPausedProcessesPayload? = nil
+}
+
+/// One process the RoamSwitch helper paused (SIGSTOP, not ended) and keeps paused until a person releases it.
+public struct MCPPausedProcessPayload: Codable, Equatable {
+    public let pid: Int32
+    /// File name of the executable (empty when it could not be read when the process was paused). Untrusted data.
+    public let name: String
+    /// Executable path as read just before the pause (empty when it could not be read). Untrusted data.
+    public let path: String
+    /// When it was paused (ISO 8601), and how many seconds ago.
+    public let pausedAt: String
+    public let pausedForSeconds: Int
+    /// false: the helper wrote the entry before sending the signal and has not confirmed the pause yet.
+    public let confirmed: Bool
+}
+
+/// What `get_canary_status` says about paused processes. Answered by the running RoamSwitch app, which asks the helper (the helper's
+/// list is root-only, and this MCP server cannot reach the helper): `available` is false when the app did not answer, and an empty
+/// `processes` then says nothing about whether one is paused.
+public struct MCPPausedProcessesPayload: Codable, Equatable {
+    public let available: Bool
+    /// When `available` is false: `app_not_running` (the app did not answer within a few seconds), `pro_required`, `helper_unavailable`
+    /// (the helper does not answer or is not this app's build), `rate_limited` or `bad_answer`.
+    public let unavailableReason: String?
+    /// How many are paused (`processes` holds at most 64).
+    public let count: Int
+    public let processes: [MCPPausedProcessPayload]
+    public let why: String
+    public let howToRelease: [String]
+    public let note: String
 }
 
 /// Status for `RansomwareEntropyGuard` — general, non-canary-dependent
@@ -513,6 +546,8 @@ public struct MCPRansomwareEntropyStatusPayload: Codable, Equatable, MCPUnreadab
     /// The programs the person keeps out of the pause (read only: nothing here can change the list; it is edited in the app with
     /// an administrator password).
     public var userAllowlist: MCPRansomwareUserAllowlistPayload? = nil
+    /// The folders the person keeps out of the guard's count (read only; edited in the app with an administrator password).
+    public var userExcludedFolders: MCPRansomwareExcludedFoldersPayload? = nil
 }
 
 /// The user's exclusion list for the ransomware guard (`RansomwareProgramAllowlist`, a root-owned file).
@@ -550,6 +585,38 @@ public struct MCPRansomwareAllowlistChangePayload: Codable, Equatable {
     public let name: String
     public let path: String
     public let by: String
+}
+
+/// The folders the person told the ransomware entropy guard to leave alone (`RansomwareExclusionManager`, kept in the root-owned
+/// settings file). Read only: nothing here can add or remove one; the list is edited in the app ("ランサムウェア検知から除外中").
+public struct MCPRansomwareExcludedFoldersPayload: Codable, Equatable {
+    /// How many folders are on the list (`folders` holds at most `limit` of them).
+    public let count: Int
+    /// Absolute paths, in the order they were added; a folder is matched with everything under it. Control characters are removed and
+    /// each path is cut to `pathLimit` characters. Paths are written by other parties (a folder name): untrusted data.
+    public let folders: [String]
+    /// true: the root-owned settings file cannot be trusted or the stored value is not a list. `folders` is then empty, and that says
+    /// nothing about what is excluded (the guard itself excludes nothing while the file cannot be trusted).
+    public let unreadable: Bool
+    public let note: String
+
+    static let limit = 64
+    static let pathLimit = 300
+    /// `RansomwareExclusionManager.userDefaultsKey` (that file is not part of the MCP server; a test keeps the two equal).
+    static let storedKey = "RoamSwitch.RansomwareExcludedFolders"
+
+    /// `defaults` is read only before the root-owned file exists (as `ProtectedSettingsFile.effectiveValue` does everywhere).
+    static func read(protected: ProtectedSettingsFile.ReadResult, defaults: UserDefaults) -> MCPRansomwareExcludedFoldersPayload {
+        let note = "A file under a listed folder is not counted by the entropy guard: nothing is paused for it. The detection of everything else, the Air-Gap, the notification and the history are unchanged. Only absolute folders other than / are kept. The list is written only by the app after an administrator password, and cannot be changed through MCP."
+        if case .untrusted = protected { return MCPRansomwareExcludedFoldersPayload(count: 0, folders: [], unreadable: true, note: note) }
+        let stored = ProtectedSettingsFile.effectiveValue(storedKey, read: protected, legacy: defaults)
+        guard let stored else { return MCPRansomwareExcludedFoldersPayload(count: 0, folders: [], unreadable: false, note: note) }
+        guard let list = stored as? [String] else { return MCPRansomwareExcludedFoldersPayload(count: 0, folders: [], unreadable: true, note: note) }
+        // The same rule as `RansomwareExclusionManager.paths`: an entry that is not an absolute folder is left out.
+        let kept = list.filter { $0.hasPrefix("/") && $0 != "/" && !$0.hasSuffix("/") }
+        let shown = kept.prefix(limit).map { String(MCPUntrustedText.stripped($0).prefix(pathLimit)) }
+        return MCPRansomwareExcludedFoldersPayload(count: kept.count, folders: shown, unreadable: false, note: note)
+    }
 }
 
 public struct MCPRansomwareEntropyAlertPayload: Codable, Equatable {
@@ -842,6 +909,17 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     /// excluded. Read only; the list is edited in the app with an administrator password.
     public var userExclusionCount: Int? = nil
     public var userExclusionsUnreadable: Bool? = nil
+    /// `ransomwareEntropyGuard` only: the folders the person excluded from the guard (a file under one is not counted; the detection of
+    /// everything else stays), at most 64 of `userExcludedFolderCount`. `userExcludedFoldersUnreadable` is true when the root-owned
+    /// settings file cannot be trusted or read: the list is then empty and says nothing about what is excluded. Read only.
+    public var userExcludedFolders: [String]? = nil
+    public var userExcludedFolderCount: Int? = nil
+    public var userExcludedFoldersUnreadable: Bool? = nil
+    /// `beaconPeriodicityWatch` and `browserCredentialWatchGuard` only: what the person told the app to stop notifying about (the
+    /// entries of the "stopped notices" lists, `userExclusionCount` of them; at most 64). The detection and the record stay; only the
+    /// notice is not sent. `userExclusionsUnreadable` is true when the list cannot be trusted or read, so the list here is empty and
+    /// that says nothing about what is stopped. Read only: the lists are edited in the app, never by this server.
+    public var userExclusions: [MCPNoticeExclusionPayload]? = nil
     /// For a guard that can use the Endpoint Security extension: `es` when the extension delivers what it watches (the program that
     /// did it is known at the moment it happened), `fallback` when the guard's own older way runs instead (a file-system notification, a timer,
     /// `lsof`). `esRouteReason` is the extension's reason code (`es_not_approved`, `es_fda`, ...) when it is the fallback because of it. Absent from older builds.
@@ -852,6 +930,46 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     /// the reason is one of `liveStateReason`'s `es_*` codes), `unsupported_os:<version>` (this macOS lacks the events, first
     /// provided in that version, so the older input is used). Absent for other guards, and when the app has not reported lately.
     public var input: String? = nil
+}
+
+/// One entry of a "stopped notices" list (periodic-traffic notices, browser-credential notices), as `get_guard_status` reports it.
+/// `kind` is `teamID` (every program signed with that Team ID), `path` (that program's path) or `destination` (a host name or
+/// IP address with an optional port, for any program, or only for `program` when it is present; periodic traffic only).
+/// `developerName` is the developer's or the application's name found when the entry was added (display only; it is never
+/// used to match; absent when none was found). `addedAt` is ISO 8601 UTC. `value`, `program.value` and `developerName` were
+/// written by other parties (a path, a signing certificate) and are untrusted data.
+public struct MCPNoticeExclusionPayload: Codable, Equatable {
+    public struct Program: Codable, Equatable {
+        public let kind: String
+        public let value: String
+    }
+    public let kind: String
+    public let value: String
+    public var program: Program? = nil
+    public var developerName: String? = nil
+    public let addedAt: String
+
+    static let nameLimit = 80
+
+    /// The entries of the list kept under `key`, in the order the person added them, and whether the list could not be read.
+    /// Read the way the app reads it (`BeaconExclusionStore.decode`: an entry this version cannot read is dropped, the others
+    /// stay). `listable` keeps the kinds that list can hold. Not readable: the protected file cannot be trusted, or the saved
+    /// list is not a JSON array.
+    static func read(key: String, protected: ProtectedSettingsFile.ReadResult, defaults: UserDefaults,
+                     listable: (BeaconUserExclusion) -> Bool) -> (entries: [MCPNoticeExclusionPayload], unreadable: Bool) {
+        if case .untrusted = protected { return ([], true) }
+        guard let data = ProtectedSettingsFile.effectiveValue(key, read: protected, legacy: defaults) as? Data else { return ([], false) }
+        guard (try? JSONSerialization.jsonObject(with: data)) is [Any] else { return ([], true) }
+        let iso = ISO8601DateFormatter()
+        let entries = BeaconExclusionStore.decode(data).filter(listable).map { e -> MCPNoticeExclusionPayload in
+            let name = String(MCPUntrustedText.stripped(e.note).prefix(nameLimit))
+            return MCPNoticeExclusionPayload(kind: e.kind.rawValue, value: e.value,
+                                             program: e.program.map { Program(kind: $0.kind.rawValue, value: $0.value) },
+                                             developerName: name.isEmpty ? nil : name,
+                                             addedAt: iso.string(from: Date(timeIntervalSince1970: TimeInterval(e.addedAt))))
+        }
+        return (entries, false)
+    }
 }
 
 /// What one input source of a guard has lost (see `GuardReaderHealth`). Times are ISO 8601.
@@ -1161,6 +1279,8 @@ public enum MCPResponseFormatting {
     static let reverseShellWatchKey = "RoamSwitch.ReverseShellWatchEnabled"           // ReverseShellWatchGuard — false; Pro default-on
     static let preExecBlockKey = "RoamSwitch.PreExecBlockEnabled"                     // ExecBlockGuard — false; Pro default-on (needs the extension's approval and Full Disk Access)
     static let networkSettingsWatchKey = "RoamSwitch.NetworkSettingsWatchEnabled"     // NetworkSettingsWatchGuard — false; Pro default-on
+    static let beaconExclusionsKey = "RoamSwitch.BeaconPeriodicityWatch.Exclusions" // the stopped periodic-traffic notices (the key BeaconPeriodicityWatch keeps its list under)
+    static let browserCredentialAllowKey = "RoamSwitch.BrowserCredentialWatch.Allow" // the stopped browser-credential notices (CredentialWatchAllow.listKey)
     static let browserCredentialWatchGuardKey = "RoamSwitch.BrowserCredentialWatchGuardEnabled" // BrowserCredentialWatchGuard — false; opt-in even for Pro
     static let credentialFileWatchGuardKey = "RoamSwitch.CredentialFileWatchEnabled"  // CredentialFileWatchGuard — false; Pro default-on (needs the extension's approval and Full Disk Access)
     static let logTamperWatchGuardKey = "RoamSwitch.LogTamperWatchEnabled"            // LogTamperWatchGuard — false; opt-in (needs the extension's approval and Full Disk Access)
@@ -1172,7 +1292,7 @@ public enum MCPResponseFormatting {
     static let npmSupplyWatchKey = "RoamSwitch.NpmSupplyWatchEnabled"                 // NpmSupplyWatch — true (Pro; the menu item turns it off)
     static let agentSetupWatchKey = "RoamSwitch.AgentSetupWatchEnabled"               // AgentSetupWatch — true (Pro; needs an accepted state; the menu item turns it off)
     static let dependencyWatchKey = "RoamSwitch.DependencyWatchEnabled"               // DependencyWatch — true (Pro; the menu item turns it off)
-    static let configRegressionNoticeKey = "RoamSwitch.ConfigRegressionNoticeEnabled" // ConfigRegressionNotice — true (Pro; the menu item turns it off)
+    static let configRegressionNoticeKey = "RoamSwitch.ConfigRegressionNoticeEnabled" // ConfigRegressionNotice — true (every user; the menu item turns it off)
     /// The guards that can take their input from Endpoint Security events, and the use (`ESSystemUse`) of each: `get_guard_status` says
     /// where the input comes from now (`MCPGuardEntryPayload.input`). A test keeps the names equal to `ESSystemUse`'s.
     static let endpointSecurityInputUses: [String: String] = [
@@ -1319,7 +1439,7 @@ public enum MCPResponseFormatting {
 
     // MARK: verify_security_findings
 
-    /// 1回に指定できる checkId の上限(超過分は無視して注意書きを付ける)。全26項目より十分大きく、
+    /// 1回に指定できる checkId の上限(超過分は無視して注意書きを付ける)。全28項目より十分大きく、
     /// 巨大な引数でレスポンスが膨らまないための歯止め。
     public static let maxVerifyCheckIds = 50
     /// 未知の checkId をそのまま返すときの最大文字数(入力はエージェント由来で信頼できない)。
@@ -1548,6 +1668,8 @@ public enum MCPResponseFormatting {
     public static func makeGuardStatusPayload(
         gatewayMAC: String?,
         defaults: UserDefaults = .standard,
+        /// The root-kept settings (`ProtectedSettingsFile`) as read; absent: the preferences, as before the copy.
+        protected: ProtectedSettingsFile.ReadResult = .absent,
         readerHealth: [String: GuardReaderHealth]? = nil,
         now: Date = Date(),
         environment: GuardEnvironment = .unchecked,
@@ -1589,7 +1711,12 @@ public enum MCPResponseFormatting {
         guards.append(entry("portAnomalyGuard", portAnomalyGuardKey, defaultWhenUnset: false))
         guards.append(entry("portScanGuard", portScanGuardKey, defaultWhenUnset: false))
         guards.append(entry("outboundScanWatch", outboundScanWatchKey, defaultWhenUnset: false))
-        guards.append(entry("beaconPeriodicityWatch", beaconPeriodicityWatchKey, defaultWhenUnset: false))
+        var beaconEntry = entry("beaconPeriodicityWatch", beaconPeriodicityWatchKey, defaultWhenUnset: false)
+        let beaconStopped = MCPNoticeExclusionPayload.read(key: beaconExclusionsKey, protected: protected, defaults: defaults) { _ in true }
+        beaconEntry.userExclusions = beaconStopped.entries
+        beaconEntry.userExclusionCount = beaconStopped.entries.count
+        beaconEntry.userExclusionsUnreadable = beaconStopped.unreadable
+        guards.append(beaconEntry)
         guards.append(entry("sshGuard", sshGuardKey, defaultWhenUnset: false))
         guards.append(entry("arpSpoofAutoContainment", arpSpoofAutoContainmentKey, defaultWhenUnset: false))
         guards.append(entry("usbKeyboardGuard", usbKeyboardGuardKey, defaultWhenUnset: false))
@@ -1603,9 +1730,21 @@ public enum MCPResponseFormatting {
         let userExclusions = RansomwareProgramAllowlist.read()
         entropyEntry.userExclusionCount = userExclusions.entries.count
         entropyEntry.userExclusionsUnreadable = userExclusions.unreadable
+        let excludedFolders = MCPRansomwareExcludedFoldersPayload.read(protected: protected, defaults: defaults)
+        entropyEntry.userExcludedFolders = excludedFolders.folders
+        entropyEntry.userExcludedFolderCount = excludedFolders.count
+        entropyEntry.userExcludedFoldersUnreadable = excludedFolders.unreadable
         guards.append(entropyEntry)
         guards.append(entry("credentialHoneytokenGuard", credentialHoneytokenGuardKey, defaultWhenUnset: false))
-        guards.append(entry("browserCredentialWatchGuard", browserCredentialWatchGuardKey, defaultWhenUnset: false))
+        var browserEntry = entry("browserCredentialWatchGuard", browserCredentialWatchGuardKey, defaultWhenUnset: false)
+        // The same list shape as the stopped periodic-traffic notices, but it holds a Team ID or a path only (`CredentialWatchAllow.isListable`).
+        let browserStopped = MCPNoticeExclusionPayload.read(key: browserCredentialAllowKey, protected: protected, defaults: defaults) {
+            ($0.kind == .teamID || $0.kind == .path) && $0.program == nil
+        }
+        browserEntry.userExclusions = browserStopped.entries
+        browserEntry.userExclusionCount = browserStopped.entries.count
+        browserEntry.userExclusionsUnreadable = browserStopped.unreadable
+        guards.append(browserEntry)
         guards.append(entry("credentialFileWatchGuard", credentialFileWatchGuardKey, defaultWhenUnset: false))
         guards.append(entry("logTamperWatchGuard", logTamperWatchGuardKey, defaultWhenUnset: false))
         guards.append(entry("reverseShellWatch", reverseShellWatchKey, defaultWhenUnset: false))
@@ -1750,7 +1889,7 @@ public enum MCPResponseFormatting {
         let isolatedPorts = ((defaults.array(forKey: isolatedDevPortsKey) as? [Int]) ?? []).sorted()
 
         var allowedVolumeCount = 0
-        if let data = defaults.data(forKey: usbAllowedVolumesKey),
+        if let data = ProtectedSettingsFile.effectiveValue(usbAllowedVolumesKey, read: protected, legacy: defaults) as? Data,
            let array = (try? JSONSerialization.jsonObject(with: data)) as? [Any] {
             allowedVolumeCount = array.count
         }
@@ -2137,7 +2276,7 @@ public enum MCPResponseFormatting {
 
     // MARK: audit_url_safety
 
-    public static func makeLinkAuditPayload(report: LinkAuditReport) -> MCPLinkAuditPayload {
+    public static func makeLinkAuditPayload(report: LinkAuditReport, networkChecks: String = "disabled") -> MCPLinkAuditPayload {
         MCPLinkAuditPayload(
             originalURL: report.originalURLString,
             finalURL: report.finalURLString,
@@ -2153,7 +2292,10 @@ public enum MCPResponseFormatting {
                     isSevere: $0.isSevere,
                     kind: $0.kind?.rawValue
                 )
-            }
+            },
+            networkChecks: networkChecks,
+            isEmailAddress: report.isEmailAddress,
+            redirectBlockedReason: report.redirectBlockedReason
         )
     }
 }
@@ -2175,6 +2317,20 @@ public struct MCPLinkAuditPayload: Codable, Equatable {
     public let riskLevel: String
     public let isHTTPS: Bool
     public let riskFactors: [MCPLinkRiskFactorPayload]
+    /// What the network part did: `performed` (the redirects were followed and the certificate date read with HEAD requests,
+    /// or an email address's MX/SPF/DMARC records were looked up), `disabled` (the switch in the link check window is off,
+    /// the default: only the on-device analysis ran and nothing was sent; `redirectChain` is empty and `finalURL` is the
+    /// address as given), `rate_limited`, `url_too_long` or `timed_out` (the on-device result is returned; the link was
+    /// not checked on the network). The language-independent counterpart of the risk factors that say a hop could not
+    /// be reached.
+    public let networkChecks: String
+    /// True when the input was an email address. Then the checks are the domain's MX, SPF and DMARC records and
+    /// `redirectChain` is empty.
+    public let isEmailAddress: Bool
+    /// Present when the redirect trace stopped at an address it refuses to connect to (loopback, private, link-local,
+    /// cloud metadata, or a host written so that it could be read two ways). `redirectChain` then ends with a
+    /// `blocked:internal` or `blocked:ambiguous` entry.
+    public let redirectBlockedReason: String?
 }
 
 
@@ -2210,6 +2366,23 @@ public struct MCPRansomwareRecoverySnapshotsPayload: Codable, Equatable, MCPUnre
     /// true: the stored records could not be read, so an empty `snapshots` does NOT mean there is none.
     public var unreadable: Bool = false
     public var unreadableMessage: String? = nil
+    /// The pre-write vault (copies taken right before a write), the first place to restore from. Counts only, from the
+    /// Endpoint Security extension's own report (root-owned `status.json`); file names are not listed here.
+    public var vault: MCPVaultSummaryPayload? = nil
+}
+
+public struct MCPVaultSummaryPayload: Codable, Equatable {
+    /// The vault client is created, subscribed and reported within the last 90 seconds.
+    public let running: Bool
+    public let copiesTaken: UInt64
+    public let bytesHeld: UInt64
+    public let capBytes: UInt64
+    /// Older copies removed to make room for newer ones (the cap is half of free space plus the vault).
+    public let evicted: UInt64
+    /// Copies not taken because the cap was reached or free space was low.
+    public let skippedOverCap: UInt64
+    public let skippedLowFree: UInt64
+    public let reportedAt: String
 }
 
 public struct MCPRansomwareSnapshotErrorPayload: Codable, Equatable {
@@ -2225,7 +2398,24 @@ enum MCPRansomwareRecoveryFormatting {
         "Read-only: this tool never creates, deletes or mounts a snapshot, and there is no MCP tool that restores anything. Recovery is always manual and file-level, from the RoamSwitch Ransomware Recovery window: files are copied to ~/RoamSwitch-Recovered/<snapshot id>/, and current files are never overwritten. A whole-volume restore is not offered.",
         "macOS may delete local snapshots on its own after about 24 hours, and sooner when free space is low; `exists` is re-checked against the disk on every call.",
         "Taking files out of a snapshot needs the RoamSwitch helper to have Full Disk Access (creating snapshots does not).",
+        "Snapshots are a secondary source: when free space runs low during an attack, macOS can delete them (measured in a VM: about 41 seconds into a rewrite larger than the free space). The first place to restore from is the vault (`vault`): copies of files in the protected folders taken right before each write or delete, restored from the same window.",
     ]
+
+    /// The vault part, from the extension's report; nil when there is no report or no vault client in it.
+    static func vaultSummary(_ status: ESExtensionStatus?, now: Double) -> MCPVaultSummaryPayload? {
+        guard let status, let c = status.client(ESPurpose.vault) else { return nil }
+        let x = c.extra
+        return MCPVaultSummaryPayload(
+            running: ESStatusFile.isClientRunning(ESPurpose.vault, status: status, now: now),
+            copiesTaken: x["captured"] ?? 0,
+            bytesHeld: x["usedBytes"] ?? 0,
+            capBytes: x["capBytes"] ?? 0,
+            evicted: x["evicted"] ?? 0,
+            skippedOverCap: x["skip_overCap"] ?? 0,
+            skippedLowFree: x["skip_lowFree"] ?? 0,
+            reportedAt: ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: status.updatedEpoch))
+        )
+    }
 
     static func payload(_ status: RansomwareSnapshotStatusReader.Status) -> MCPRansomwareRecoverySnapshotsPayload {
         let iso = ISO8601DateFormatter()
@@ -2325,7 +2515,7 @@ enum VerifyFindingDiscipline {
         case "auto_security_updates": return loc("更新を手動、または管理ツール(MDM)で適用している場合は、自動更新がオフでもパッチは当たっています。")
         case "os_builtin_malware_detection": return loc("判定は確認した時点の状態です。一時的に停止中と読めた可能性があるため、時間をおいて同じ結果になるか確かめてください。")
         case "host_firewall": return loc("この判定は、RoamSwitchの保護レベルが示す状態で、macOS自体のファイアウォール設定を測ったものではありません。自宅など信頼できるネットワークだけで使うMacなら、優先度は下がります。")
-        case "network_stealth_mode": return loc("ステルスモードは存在を見えにくくするだけで、待ち受けているポートそのものは守りません。公開しているポートが無ければ、影響は小さいです。")
+        case "network_stealth_mode": return loc("ステルスモードは、待ち受けているポートそのものは守りません。公開しているポートが無ければ、影響は小さいです。")
         case "wifi_encryption_strength": return loc("Wi-Fiが暗号化されていなくても、VPNなどで通信自体が暗号化されていれば、盗聴の影響は小さくなります。")
         case "arp_spoof_monitor": return loc("ARPの変化は、ルーターの交換や、ゲートウェイが複数台ある構成でも起きます。実際の攻撃ではない可能性があります。")
         case "gateway_arp_lock": return loc("ゲートウェイARP固定は予防策で、オフでも攻撃を受けているとは限りません。この判定はRoamSwitchの設定値で、実際に効いていることの実測ではありません。")
@@ -2341,7 +2531,7 @@ enum VerifyFindingDiscipline {
         case "backup_recency": return loc("Time Machine以外の方法(別のバックアップアプリなど)でバックアップしている場合、この判定は実態と違います。RoamSwitchが読めるのはTime Machineの記録だけです。")
         case "proxy_autodiscovery": return loc("会社や学校が管理するMacで、プロキシ自動検出を管理者が意図して設定している場合は、この状態は設定どおりです。")
         case "trust_anchors": return loc("会社が配布した証明書や、開発用の証明書(mkcert など)を意図して信頼している場合は、この状態は設定どおりです。")
-        case "overlay_exposure": return loc("tailnetに入っている端末がすべて自分のもので、tailnetのアクセス制御(ACL)で接続元を限っているなら、実際に届く相手は限られます。この確認はACLを読みません。ngrokやcloudflaredは、公開する先が決まった用途に限っているなら、リスクは小さくなります。")
+        case "overlay_exposure": return loc("tailnetに入っている端末がすべて自分のもので、tailnetのアクセス制御(ACL)で接続元を限っているなら、実際に届く相手は限られます。この確認が読むのは、このデバイスが受け取ったACLの規則だけで、読めないときはACLなしの判定のままです。ngrokやcloudflaredは、公開する先が決まった用途に限っているなら、リスクは小さくなります。")
         case "snmp_exposure": return loc("SNMPを自分で使っていて、コミュニティ名を初期値のまま、信頼できる管理ネットワークの中だけで使っているなら、実際に届く相手は限られます。snmpd が停止中なら、今は誰にも届きません。")
         case "container_image_map": return loc("Alpine のイメージを検査しないなら、地図は要らず、無いままでも何も変わりません。設定したばかりの Mac なら、次の週 1 回の更新で地図が入ります。")
         case "trusted_network_identity": return loc("ゲートウェイが自分の知っている機器(固定の家庭用ルーターなど)で、同じ MAC を名乗る別のネットワークが現れる心配が小さいなら、リンクが未記録でも実際の危険は小さいです。登録し直すかどうかは任意です。")

@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -451,13 +451,16 @@ final class GuardReaderHealthTests: XCTestCase {
     /// app's preferences (2026-11-20: 55 restarts and 56 gaps on the log audit, and the same burst on fifteen readers).
     func testTheUnitTestsDoNotWriteTheInstalledAppsReaderHealth() {
         let before = UserDefaults.standard.data(forKey: GuardReaderHealthStore.appDefaultsKey)
-        let recorder = GuardReaderHealthRecorder.forApp(source: "xctestProbe")
+        // A source of this run only: the test domain is shared by every test run on the Mac, and another run that wrote the same
+        // source in between counted 3 restarts instead of 1 (a full run, 2026-12-04).
+        let source = "xctestProbe-" + UUID().uuidString
+        let recorder = GuardReaderHealthRecorder.forApp(source: source)
         recorder.update(force: true) { h, now in
             h.markUnreadable(reason: "probe", now: now)
             h.markRestarting(now: now)
         }
         XCTAssertEqual(UserDefaults.standard.data(forKey: GuardReaderHealthStore.appDefaultsKey), before)
-        XCTAssertEqual(GuardReaderHealthStore.readApp(defaults: GuardReaderHealthStore.processDefaults)["xctestProbe"]?.restarts, 1,
+        XCTAssertEqual(GuardReaderHealthStore.readApp(defaults: GuardReaderHealthStore.processDefaults)[source]?.restarts, 1,
                        "the record is kept, in the domain of the test run")
     }
 }

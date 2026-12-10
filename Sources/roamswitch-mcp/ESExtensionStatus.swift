@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -39,6 +39,8 @@ enum ESPurpose {
     static let frozenGuard = "frozenGuard"
     /// AUTH_MOUNT: the USB storage mount check (`USBMountPurpose`).
     static let usbMount = "usbMount"
+    /// AUTH_OPEN (writes), AUTH_UNLINK, AUTH_RENAME and AUTH_TRUNCATE under the protected folders: the pre-write vault (`VaultPurpose`).
+    static let vault = "vault"
     /// NOTIFY_SIGNAL only: the extension's part of the frozen-signal watch in a build without `ES_AUTH` (`FrozenSignalNotifyPurpose`).
     /// With `ES_AUTH` the same watch is a part of `frozenGuard`; `frozenSignalWatch` names the client that has it in this build.
     static let frozenSignal = "frozenSignal"

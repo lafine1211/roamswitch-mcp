@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -467,11 +467,11 @@ final class SecurityHealthChecker {
         let isStealthPassed = activeSecurityLevel.firewallBlockAll
         items.append(SecurityAuditItem(
             category: loc("ネットワーク防御"),
-            title: loc("ステルスモード (外部Ping隠蔽)"),
+            title: loc("ステルスモード"),
             isPassed: isTrustedOpenNetwork ? true : isStealthPassed,
-            statusText: isTrustedOpenNetwork ? loc("対象外 (信頼ネットワークのため意図的に無効)") : (isStealthPassed ? loc("有効 (隠蔽中)") : loc("無効 (Ping応答許可)")),
-            detail: loc("ネットワークスキャンやPing（ICMP）に対して無応答にすることで、外部からMacの存在自体を隠蔽します。") + (isTrustedOpenNetwork ? "\n" + Self.trustedOpenNotApplicableNote : ""),
-            recommendation: isTrustedOpenNetwork ? loc("信頼ネットワークのため意図的に保護を解除しています。") : (isStealthPassed ? loc("外部スキャンから保護されています。") : loc("公衆Wi-Fi接続時はステルスモードを有効にしてください。")),
+            statusText: isTrustedOpenNetwork ? loc("対象外 (信頼ネットワークのため意図的に無効)") : (isStealthPassed ? loc("有効") : loc("無効")),
+            detail: loc("macOS のステルスモードの設定の状態を確かめます。") + (isTrustedOpenNetwork ? "\n" + Self.trustedOpenNotApplicableNote : ""),
+            recommendation: isTrustedOpenNetwork ? loc("信頼ネットワークのため意図的に保護を解除しています。") : (isStealthPassed ? loc("ステルスモードが有効です。") : loc("公衆Wi-Fi接続時はステルスモードを有効にしてください。")),
             settingsURL: nil,
             isApplicable: !isTrustedOpenNetwork,
             checkId: "network_stealth_mode",
@@ -921,9 +921,16 @@ final class SecurityHealthChecker {
     func overlayExposureItem(listeningPorts: [ListeningPortInfo]?, portListNotMeasuredYet: Bool = false) -> SecurityAuditItem {
         let tailscale = overlaySource.tailscale()
         var programs: Set<String>?
-        if case .running = tailscale { programs = overlaySource.programNames() }
+        var packetFilter: OverlayExposure.ReceivedRules?
+        if case .running(let prefs) = tailscale {
+            programs = overlaySource.programNames()
+            // The received access rules are read only when they could change the answer.
+            if !prefs.shieldsUp, !OverlayExposure.tailnetRiskyListeners(listeningPorts ?? []).isEmpty {
+                packetFilter = overlaySource.packetFilter()
+            }
+        }
         let r = OverlayExposure.evaluate(tailscale: tailscale, listeners: listeningPorts, programs: programs,
-                                         listenersNotMeasuredYet: portListNotMeasuredYet)
+                                         listenersNotMeasuredYet: portListNotMeasuredYet, packetFilter: packetFilter)
         var detail = loc("同じtailnetにいる端末は、Tailscaleの受信遮断(ShieldsUp)が入っていないと、このMacの待ち受けポートへ直接つなげます。受信遮断がない状態で、tailnetから届くSSH・データベース・リモート操作などの危険なポートの待ち受けがあると不合格です。ngrokやcloudflaredの外部公開トンネルをTailscaleと同時に動かしている場合も不合格です。外から侵入されたとき、このMacがtailnetへの踏み台になるためです。Exit NodeやSubnetの広報は、状態として表示するだけです。外部への通信はしません。")
         let statusText: String
         var recommendation: String
@@ -948,9 +955,26 @@ final class SecurityHealthChecker {
             if !r.tunnels.isEmpty {
                 parts.append(locFormat("⚠️ Tailscaleと外部公開トンネルが同時に動いています (%@)", r.tunnels.joined(separator: ", ")))
             }
+            if !r.limitedPorts.isEmpty || !r.unreachablePorts.isEmpty {
+                detail += "\n" + r.limitedPorts.map {
+                    locFormat("TCP %d (%@) は、このデバイスが受け取ったACLの規則では、%d 件の送信元に限られています", $0.port, $0.process, $0.sources)
+                }.joined(separator: "\n")
+                detail += (r.limitedPorts.isEmpty ? "" : "\n") + r.unreachablePorts.map {
+                    locFormat("TCP %d (%@) は、このデバイスが受け取ったACLの規則では、どの送信元にも許されていません", $0.port, $0.process)
+                }.joined(separator: "\n")
+            }
             if parts.isEmpty {
                 if r.inconclusiveReason != nil {
                     parts.append(loc("状態を確認できませんでした"))
+                } else if !r.limitedPorts.isEmpty || !r.unreachablePorts.isEmpty {
+                    var named: [String] = []
+                    if !r.limitedPorts.isEmpty {
+                        named.append(locFormat("このデバイスが受け取ったACLの規則では、送信元が限られています (%@)", r.limitedPorts.map { locFormat("TCP %d の送信元 %d 件", $0.port, $0.sources) }.joined(separator: ", ")))
+                    }
+                    if !r.unreachablePorts.isEmpty {
+                        named.append(locFormat("このデバイスが受け取ったACLの規則では、届かないポートがあります (%@)", r.unreachablePorts.map { "TCP \($0.port)" }.joined(separator: ", ")))
+                    }
+                    parts.append(locFormat("問題なし (%@)", named.joined(separator: " / ")))
                 } else if r.prefs?.shieldsUp == true {
                     parts.append(loc("問題なし (tailnetからの受信を遮断中)"))
                 } else {
@@ -966,6 +990,9 @@ final class SecurityHealthChecker {
             var advice: [String] = []
             if !r.riskyPorts.isEmpty {
                 advice.append(loc("`sudo tailscale set --shields-up` を実行すると、tailnetからこのMacへの受信を遮断できます。このMacから他の端末への接続は、そのまま使えます。受信が必要なら、不要なポートの待ち受けを止めてください。"))
+            }
+            if !r.limitedPorts.isEmpty {
+                advice.append(loc("ACLの規則が意図どおりか(許す送信元が必要な端末だけか)は、tailnetの管理画面で確かめてください。この確認は、このデバイスが受け取った規則を読むだけで、規則が正しいとは判断しません。"))
             }
             if !r.tunnels.isEmpty {
                 advice.append(loc("ngrokやcloudflaredが不要なら止めてください。使うなら、tailnetに入るMacとは別の端末で動かしてください。"))

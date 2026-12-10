@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -137,6 +137,26 @@ final class MCPKnowledgeBaseTests: XCTestCase {
             ("feat_active_vuln_scan", ["webvuln-unauth-admin", "/actuator/env"]),
             ("feat_forensic_evidence_bundles", ["chain.log", "chainOk", "not_anchored", "F_FULLFSYNC", "anchor_removed", "chainHead", "witness", "durationMs", "process/network", "packet_preroll"]),
             ("feat_security_health_checker", ["trust_anchors", "T1553.004"]),
+        ]
+        for code in RoamSwitchKnowledgeBase.supportedLanguageCodes {
+            let entries = RoamSwitchKnowledgeBase.localizedEntries(for: code)
+            for check in checks {
+                let entry = try XCTUnwrap(entries.first { $0.id == check.id }, "\(check.id) missing for \(code)")
+                for needle in check.needles {
+                    XCTAssertTrue(entry.details.contains(needle), "\(code): \(check.id) does not mention \(needle)")
+                }
+            }
+        }
+    }
+
+    /// 2.4.0: the periodic-connection notice and its stopped list, the browser-credential exceptions, the Full Disk Access
+    /// record and the protection-state notices for Free are stated in every language, with the names an MCP client reads.
+    func testMac240AdditionsAreDocumentedInEveryLanguage() throws {
+        let checks: [(id: String, needles: [String])] = [
+            ("feat_beacon_periodicity_watch", ["get_guard_status", "userExclusions", "beaconPeriodicityWatch", "system_extension_not_approved", "64", "20", "30"]),
+            ("feat_browser_credential_watch", ["get_guard_status", "userExclusions", "browserCredentialWatchGuard", "T1539", "recentEvents", "get_incident_timeline", "64", "20"]),
+            ("feat_ransomware_canary_guard", ["record_only_content_unread"]),
+            ("feat_security_health_checker", ["10"]),
         ]
         for code in RoamSwitchKnowledgeBase.supportedLanguageCodes {
             let entries = RoamSwitchKnowledgeBase.localizedEntries(for: code)
@@ -292,5 +312,26 @@ final class MCPKnowledgeBaseTests: XCTestCase {
             XCTAssertTrue(kb.search(query: "open-url", language: code).items.contains { $0.id == "feat_open_url_check" }, code)
         }
         XCTAssertTrue(kb.search(query: "リンクを開く前の確認", language: "ja").items.contains { $0.id == "feat_open_url_check" })
+    }
+
+    /// The MCP entry names every tool the server lists in all ten languages for the tools that were once missing, and says what the server
+    /// actually offers as resources and about the two tools that can reach out.
+    func testTheMCPEntryFollowsTheServer_inEveryLanguage() throws {
+        let listed = try XCTUnwrap(MCPServer.handleMessage(["jsonrpc": "2.0", "id": 1, "method": "resources/list"]).first?["result"] as? [String: Any])
+        let uris = (listed["resources"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }
+        let docs = uris.filter { $0.hasPrefix("roamswitch://docs/") }.count
+        let skills = uris.filter { $0.hasPrefix("roamswitch://skills/") }.count
+        let briefs = uris.filter { $0.hasPrefix("roamswitch://threat-briefs/") }.count
+        XCTAssertEqual([docs, skills, briefs], [4, 5, 31])
+        for code in RoamSwitchKnowledgeBase.supportedLanguageCodes {
+            let item = try XCTUnwrap(kb.items(language: code).first { $0.id == "feat_mcp_server" }, code)
+            for tool in ["get_browser_credential_watch_status", "get_ransomware_entropy_guard_status", "get_sensor_audit_results", "get_vulnerability_scan_history"] {
+                XCTAssertTrue(item.details.contains("`\(tool)`"), "\(code): \(tool)")
+            }
+            for text in ["roamswitch://skills/<", "roamswitch://threat-briefs/<", "mcp_tool_call_log.jsonl", "pausedProcesses", "networkChecks",
+                         "redirectBlockedReason", "userExcludedFolders", "\(docs + skills + briefs)"] {
+                XCTAssertTrue(item.details.contains(text), "\(code): \(text)")
+            }
+        }
     }
 }

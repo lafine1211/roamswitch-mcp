@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -570,12 +570,14 @@ enum MCPCompanion {
             return String(decoding: data, as: UTF8.self)
         }
 
-        /// What the app saved in `defaults` and what the content filter published in `stateDir`.
-        static func input(defaults: UserDefaults, stateDir: String, now: Date, enforcement: LinkGuardEnforcement?) -> Input {
+        /// What the app saved in `defaults` and what the content filter published in `stateDir`. The allowlist and its
+        /// expiries are kept by root (`ProtectedSettingsFile`): `protected` is that file as read (absent: the preferences).
+        static func input(defaults: UserDefaults, stateDir: String, now: Date, enforcement: LinkGuardEnforcement?,
+                          protected: ProtectedSettingsFile.ReadResult = .absent) -> Input {
             var input = Input(now: now)
             input.configuredMode = defaults.string(forKey: modeKey)
-            input.allowlist = defaults.stringArray(forKey: allowlistKey) ?? []
-            input.allowExpiry = defaults.dictionary(forKey: allowExpiryKey) as? [String: Double] ?? [:]
+            input.allowlist = ProtectedSettingsFile.effectiveValue(allowlistKey, read: protected, legacy: defaults) as? [String] ?? []
+            input.allowExpiry = ProtectedSettingsFile.effectiveValue(allowExpiryKey, read: protected, legacy: defaults) as? [String: Double] ?? [:]
             input.blocklistExtra = defaults.stringArray(forKey: blocklistExtraKey) ?? []
             input.updatesEnabled = defaults.object(forKey: updatesKey) == nil ? nil : defaults.bool(forKey: updatesKey)
             input.feedVersion = defaults.string(forKey: feedVersionKey)

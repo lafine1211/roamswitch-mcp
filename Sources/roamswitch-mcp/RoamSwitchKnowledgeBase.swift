@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -524,6 +524,8 @@ public struct RoamSwitchKnowledgeBase: Sendable {
             EntryMeta(id: "feat_license_pro_tier", topic: t, tags: ["license", "pro", "team", "ed25519", "activation", "devices", "lifetime"]),
             EntryMeta(id: "feat_protection_presets", topic: t, tags: ["preset", "protection-preset", "light", "balanced", "standard", "maximum", "default", "undo", "pro"]),
             EntryMeta(id: "feat_diagnostic_statuses", topic: t, tags: ["diagnosis", "audit", "score", "inconclusive", "not applicable", "pass", "fail", "inconclusiveReason", "get_security_report", "verify_security_findings", "確認不能", "該当なし", "要対策", "helper_unavailable", "location_unavailable", "gateway_unknown", "no_baseline", "tool_failed", "not_verifiable", "not_measured"]),
+            EntryMeta(id: "feat_beacon_periodicity_watch", topic: t, tags: ["beacon", "periodic", "periodic connection", "c2", "t1071", "network extension", "exclusion", "stopped notices", "team id", "developer name", "destination", "userExclusions", "get_guard_status", "pro", "opt-in", "notify-only", "周期的な通信", "通知を止めたもの", "開発元名"]),
+            EntryMeta(id: "feat_browser_credential_watch", topic: t, tags: ["browser", "credential", "cookies", "login data", "chrome", "firefox", "safari", "t1539", "infostealer", "exception", "stopped notices", "team id", "backup", "userExclusions", "get_browser_credential_watch_status", "pro", "opt-in", "notify-only", "ブラウザ認証情報", "除外"]),
             EntryMeta(id: "feat_open_url_check", topic: t, tags: ["open-url", "link", "url", "browser", "default browser", "mail", "pdf", "phishing", "linkguard", "pro", "リンクを開く前の確認", "既定のブラウザ"]),
         ]
     }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -20,9 +20,12 @@ enum PortAnomalyStatusReader {
     /// `defaults` must be the app's real shared preferences domain — see
     /// `CanaryStatusReader`'s doc comment for why `RoamSwitchMCPServer` must
     /// pass the shared-suite instance rather than `UserDefaults.standard`.
-    static func currentStatus(defaults: UserDefaults = .standard) -> (isEnabled: Bool, baselineCaptured: Bool, autoIsolatedPorts: [Int]) {
+    /// Whether the baseline was taken is kept by root (`ProtectedSettingsFile`): `protected` is that file as read (absent:
+    /// the preferences, as before the settings were copied).
+    static func currentStatus(defaults: UserDefaults = .standard, protected: ProtectedSettingsFile.ReadResult = .absent)
+        -> (isEnabled: Bool, baselineCaptured: Bool, autoIsolatedPorts: [Int]) {
         let isEnabled = defaults.bool(forKey: enabledKey)
-        let baselineCaptured = defaults.bool(forKey: baselineCapturedKey)
+        let baselineCaptured = ProtectedSettingsFile.effectiveValue(baselineCapturedKey, read: protected, legacy: defaults) as? Bool ?? false
         let ports = defaults.array(forKey: autoIsolatedPortsKey) as? [Int] ?? []
         return (isEnabled, baselineCaptured, ports.sorted())
     }

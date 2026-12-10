@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -11,10 +11,12 @@ import Foundation
 /// Scoped-down S4 (APT_REPORT applicability analysis): the full "chain
 /// gating + approval ticket" design that section assumed (Anthropic
 /// GTG-1002 / Hugging Face incident style) doesn't fit this MCP server --
-/// none of its tools (see `MCPServer.toolDefinitionsForTesting`) can fetch a
-/// URL, run an arbitrary command, or write to an arbitrary path (every
-/// state-writing tool only touches RoamSwitch-managed files, and the one tool
-/// that reaches an external host is Pro-gated and off by default). Building an
+/// none of its tools (see `MCPServer.toolDefinitionsForTesting`) can run an
+/// arbitrary command or write to an arbitrary path (every state-writing tool only
+/// touches RoamSwitch-managed files). Two tools reach an external host, and both are
+/// off by default: `run_npm_audit_signatures` (Pro; the npm registry) and the
+/// network checks of `audit_url_safety` (HEAD requests along a link's redirects, never
+/// to an internal address, and DNS lookups for an email address). Building an
 /// approval layer for a chain that cannot exist here would just be new,
 /// untested complexity. What is still worth having is the plain forensic trail
 /// this file provides: which tool ran, when, which argument *keys* it got --

@@ -54,16 +54,16 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint WiFiSecurityMoni
       KevCatalog PackageCveExposure PhpEnvironment PhpEnvironmentAudit \
       MCPConfigAuditSarif PackageCveSarif AppActionJournal IncidentChain SystemTimeline MCPCompanionTools \
       DebugPortRisk SNMPExposure AgentCheck AgentCheckLog ProtectionPresetText PresetScore \
-      LogAuditFindings LogAuditKind SecureDNSReach)
+      LogAuditFindings LogAuditKind SecureDNSReach LinkRedirectTrace FwdEgressGuard EventForwardFormat)
 
 # Sources that live in the app's Shared/ folder (also compiled into the helper).
 SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree ExecReadAPI \
         CryptoSecretDetection SafeScanFS ExecCommandMasker LinkFilterEngine SSHGuardCore GuardReaderHealth StrictJSON WatchdogAgentState PFSystemAnchors \
         NotificationHistory NotificationText SensorFindingTextKeys StoredRecordRead WatchdogMessages \
-        AtomicFile ActionJournal CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
+        AtomicFile ProtectedSettingsFile ProgramIdentity ActionJournal CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
         ESExtensionStatus ESGuardRouteState PacketPreroll \
         ChildProcessTree ESDropAccounting FileActorModel LinkEventsMirror TimedProcess \
-        SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist)
+        SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist BeaconPeriodicity OutboundScanTracker)
 
 # App test files that only exercise types present in this repo. Their
 # `@testable import RoamSwitch` is rewritten to this package's module name.
@@ -87,6 +87,22 @@ SERVER_ONLY=(main AgentCheckCommand AgentCheckUsage)
 # Data files the mirrored tests read next to themselves (`#filePath`-relative), copied as they are.
 FIXTURES=(agent_check_vectors.json)
 
+# Guard 1: the arrays above must match the app's RoamSwitchMCPServer target in project.yml
+# (a missing file otherwise shows up only as a build failure after the release).
+PROJ="$SRC/project.yml"
+if [ -f "$PROJ" ]; then
+  WANT=$(awk '/^  RoamSwitchMCPServer:/{f=1;next} f&&/^  [A-Za-z]/{f=0} f&&/- path: (RoamSwitch|Shared)\/[A-Za-z0-9_]+\.swift/{sub(/.*\//,"");sub(/\.swift.*/,"");print}' "$PROJ" | sort -u)
+  HAVE=$(printf '%s\n' "${CORE[@]}" "${SHARED[@]}" | sort -u)
+  MISSING=$(comm -23 <(printf '%s\n' "$WANT") <(printf '%s\n' "$HAVE"))
+  EXTRA=$(comm -13 <(printf '%s\n' "$WANT") <(printf '%s\n' "$HAVE"))
+  if [ -n "$MISSING" ] || [ -n "$EXTRA" ]; then
+    echo "The source arrays in this script do not match the RoamSwitchMCPServer target in $PROJ:" >&2
+    [ -n "$MISSING" ] && { echo "  in project.yml but not in the script:" >&2; printf '    %s\n' $MISSING >&2; }
+    [ -n "$EXTRA" ] && { echo "  in the script but not in project.yml:" >&2; printf '    %s\n' $EXTRA >&2; }
+    exit 1
+  fi
+fi
+
 TDST="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Tests/roamswitch-mcpTests"
 
 for f in "${CORE[@]}"; do
@@ -98,6 +114,16 @@ done
 for f in "${SERVER_ONLY[@]}"; do
   { printf '%s\n' "$HEADER"; cat "$SRC/RoamSwitchMCPServer/$f.swift"; } > "$DST/$f.swift"
 done
+# Guard 2: remove mirrored sources that no longer exist in the app (stale files would otherwise be published).
+KEEP=$(printf '%s\n' "${CORE[@]}" "${SHARED[@]}" "${SERVER_ONLY[@]}" | sort -u)
+for existing in "$DST"/*.swift; do
+  name=$(basename "$existing" .swift)
+  if ! printf '%s\n' "$KEEP" | grep -qx "$name"; then
+    echo "Removing stale mirrored file: $name.swift"
+    git -C "$DST" rm -q -f "$existing" 2>/dev/null || rm -f "$existing"
+  fi
+done
+
 mkdir -p "$TDST/Fixtures"
 for f in "${FIXTURES[@]}"; do
   cp "$SRC/RoamSwitchTests/Fixtures/$f" "$TDST/Fixtures/$f"
@@ -106,6 +132,15 @@ done
 for f in "${TESTS[@]}"; do
   { printf '// Mirrored from RoamSwitchTests/ — RoamSwitch %s (build %s). Do not edit here; see SYNC.md.\n\n' "$VER" "$BUILD"
     sed 's/@testable import RoamSwitch/@testable import roamswitch_mcp/' "$SRC/RoamSwitchTests/$f.swift"; } > "$TDST/$f.swift"
+done
+
+# Same for mirrored tests: drop a mirrored test whose app test no longer exists (own files such as StdioSmokeTests have no mirror header).
+for existing in "$TDST"/*.swift; do
+  name=$(basename "$existing" .swift)
+  if head -1 "$existing" | grep -q '^// Mirrored from RoamSwitchTests/' && ! printf '%s\n' "${TESTS[@]}" | grep -qx "$name"; then
+    echo "Removing stale mirrored test: $name.swift"
+    git -C "$TDST" rm -q -f "$existing" 2>/dev/null || rm -f "$existing"
+  fi
 done
 
 echo "Synced $((${#CORE[@]}+${#SHARED[@]}+${#SERVER_ONLY[@]})) source files and ${#TESTS[@]} test files from RoamSwitch $VER (build $BUILD)."

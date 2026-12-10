@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -372,5 +372,49 @@ final class LinkSafetyAuditorTests: XCTestCase {
         XCTAssertNotNil(factor)
         XCTAssertFalse(factor?.title.isEmpty ?? true)
         XCTAssertGreaterThan(factor?.detail.count ?? 0, 20)
+    }
+
+    // MARK: - Email address evaluation
+
+    func testSuspiciousEmailWithHighRiskSLDAndBotLocalPart() {
+        let report = LinkSafetyAuditor.shared.analyzeURL("david.dalidec2137@lemail.my.id")
+        XCTAssertTrue(report.isEmailAddress)
+        XCTAssertEqual(report.domain, "lemail.my.id")
+        XCTAssertEqual(report.finalURLString, "mailto:david.dalidec2137@lemail.my.id")
+        XCTAssertEqual(report.riskLevel, .caution)
+        XCTAssertLessThan(report.score, 80)
+        XCTAssertTrue(report.riskFactors.contains { $0.kind == .highRiskTLD })
+        XCTAssertTrue(report.riskFactors.contains { $0.kind == .suspiciousEmailLocalPart })
+        XCTAssertFalse(report.riskFactors.contains { $0.kind == .plaintextHTTP })
+    }
+
+    func testDisposableEmailDomainIsFlagged() {
+        let report = LinkSafetyAuditor.shared.analyzeURL("mailto:test@mailinator.com")
+        XCTAssertTrue(report.isEmailAddress)
+        XCTAssertEqual(report.domain, "mailinator.com")
+        XCTAssertTrue(report.riskFactors.contains { $0.kind == .disposableEmailDomain })
+        XCTAssertEqual(report.riskLevel, .caution)
+    }
+
+    func testLegitimateEmailAndBirthYearSuffixStaySafe() {
+        for addr in ["support@apple.com", "taro1985@gmail.com"] {
+            let report = LinkSafetyAuditor(threatFeedLookup: { _ in false }).analyzeURL(addr)
+            XCTAssertTrue(report.isEmailAddress, addr)
+            XCTAssertEqual(report.riskLevel, .safe, addr)
+            XCTAssertEqual(report.score, 100, addr)
+            XCTAssertTrue(report.riskFactors.isEmpty, addr)
+        }
+        // A URL containing '@' must still be treated as a URL, not an email.
+        let urlReport = LinkSafetyAuditor.shared.analyzeURL("https://apple.com@evil.example/signin")
+        XCTAssertFalse(urlReport.isEmailAddress)
+        XCTAssertTrue(urlReport.riskFactors.contains { $0.kind == .urlUserInfo })
+    }
+
+    func testOnlineAndNewlyAddedHighRiskTLDsAreFlaggedAsCaution() {
+        let report = LinkSafetyAuditor(threatFeedLookup: { _ in false }).analyzeURL("https://drshare.online/fr/sw/roamswitch")
+        XCTAssertEqual(report.riskLevel, .caution)
+        XCTAssertEqual(report.score, 70)
+        XCTAssertTrue(report.riskFactors.contains { $0.kind == .highRiskTLD })
+        XCTAssertNotEqual(LinkRiskLevel.safe.label, "安全 (Low Risk)")
     }
 }

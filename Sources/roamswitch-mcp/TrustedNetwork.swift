@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -17,7 +17,7 @@ public enum SecurityLevel: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .open: return loc("🟢 信頼 (オープン - 保護解除)")
         case .balanced: return loc("🟡 標準保護 (ファイアウォール&ステルス)")
-        case .lockdown: return loc("🔴 最大ロックダウン (共有・AirDrop停止)")
+        case .lockdown: return loc("🔴 最大ロックダウン (共有の遮断・AirDrop停止)")
         }
     }
 

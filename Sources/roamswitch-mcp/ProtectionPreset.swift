@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -279,6 +279,9 @@ public enum ProtectionPresetTable {
         // The packet pre-roll writes the headers of the last seconds of the traffic to a folder on this Mac (root only) until a detection
         // saves them: a choice about what is kept on the disk, which a preset does not make by its name.
         "RoamSwitch.IncidentPrerollEnabled", "RoamSwitch.IncidentPrerollSeconds",
+        // Lets the MCP tool `audit_url_safety` send HEAD requests along the redirects of a link an AI agent hands over (and look up
+        // an email address's DNS records): a choice about what leaves this Mac, which a preset does not make by its name.
+        "RoamSwitch.MCPLinkAuditNetworkEnabled",
     ]
 
     // MARK: - Reading and comparing

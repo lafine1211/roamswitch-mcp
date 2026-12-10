@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import XCTest
 import Network
@@ -14,8 +14,27 @@ final class ActiveVulnScanTests: XCTestCase {
 
     /// Starts a one-shot TCP listener on an ephemeral port that replies with `reply` to
     /// the first connection it accepts, then stops.
+    /// TCP on 127.0.0.1 only: a stub on every address is a new listener on the LAN, which the open-port guard of a
+    /// RoamSwitch running on the same Mac may block, and the probes connect to 127.0.0.1 anyway.
+    private static func loopbackTCP() -> NWParameters {
+        let p = NWParameters.tcp
+        p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        p.allowLocalEndpointReuse = false
+        return p
+    }
+
+    /// Runs `probe` against a fresh stub until it answers, at most three stubs (each on a new port). A probe that gets no
+    /// answer at all (nil) was a failed connection on a loaded Mac (2026-12-04, a full run: connectx answered "Address
+    /// already in use" for the stub's port); any answer is returned as it is, so a wrong answer still fails the test.
+    private func probeFreshStub<T>(reply: Data, _ probe: (Int) -> T?) -> T? {
+        for _ in 0..<3 {
+            if let answer = probe(spawnStubServer(reply: reply)) { return answer }
+        }
+        return nil
+    }
+
     private func spawnStubServer(reply: Data) -> Int {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: Self.loopbackTCP())
         let ready = DispatchSemaphore(value: 0)
         var boundPort: Int = 0
 
@@ -797,7 +816,7 @@ final class ActiveVulnScanTests: XCTestCase {
     /// Two-step RFB stub: sends the version banner immediately, then the given security-type
     /// bytes after the client echoes its version.
     private func spawnVNCStub(types: Data) -> Int {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: Self.loopbackTCP())
         let ready = DispatchSemaphore(value: 0)
         var boundPort = 0
         listener.stateUpdateHandler = { state in
@@ -839,12 +858,10 @@ final class ActiveVulnScanTests: XCTestCase {
     }
 
     func testProbeSMBNegotiateDistinguishesV1AndSigning() {
-        let v1 = spawnStubServer(reply: smbWrap([0xFF, 0x53, 0x4D, 0x42] + [UInt8](repeating: 0, count: 32)))
-        XCTAssertEqual(ActiveVulnScan.probeSMBNegotiate(port: v1), .smb1)
-        let notRequired = spawnStubServer(reply: smb2Reply(securityMode: 0x01))
-        XCTAssertEqual(ActiveVulnScan.probeSMBNegotiate(port: notRequired), .smb2SigningNotRequired)
-        let required = spawnStubServer(reply: smb2Reply(securityMode: 0x03))
-        XCTAssertEqual(ActiveVulnScan.probeSMBNegotiate(port: required), .smb2SigningRequired)
+        let v1 = smbWrap([0xFF, 0x53, 0x4D, 0x42] + [UInt8](repeating: 0, count: 32))
+        XCTAssertEqual(probeFreshStub(reply: v1) { ActiveVulnScan.probeSMBNegotiate(port: $0) }, .smb1)
+        XCTAssertEqual(probeFreshStub(reply: smb2Reply(securityMode: 0x01)) { ActiveVulnScan.probeSMBNegotiate(port: $0) }, .smb2SigningNotRequired)
+        XCTAssertEqual(probeFreshStub(reply: smb2Reply(securityMode: 0x03)) { ActiveVulnScan.probeSMBNegotiate(port: $0) }, .smb2SigningRequired)
     }
 
     func testEveryNewSignatureHasTranslationsInAllLanguages() {

@@ -38,7 +38,7 @@
 
 ## 提供ツール（`tools/list`）
 
-全 41 ツール（`MCPServer.swift` の `toolDefinitions` の要素数で、`tools/list` が返す数と同じ）。
+全 43 ツール（`MCPServer.swift` の `toolDefinitions` の要素数で、`tools/list` が返す数と同じ）。
 読み取りだけのツールがほとんどで、次の 3 つはローカルに状態も書くため、MCP の `readOnlyHint` が
 `false` です。`run_active_vuln_scan`（スキャン履歴ファイルに 1 プローブ 1 行を追記）、
 `audit_security_logs`（ログパターンの基準を保存し、新しいパターンを通知履歴に記録）、
@@ -100,8 +100,9 @@
 ### 完全オフラインの監査
 
 - `audit_url_safety` — フィッシング / Unicode ホモグラフ / ブランド偽装サブドメイン /
-  高リスク TLD / 平文 HTTP の判定。**同期処理・完全オフライン**で、URL はどこにも送信せず、
-  対象ページを取得もしません。各リスク要因には言語非依存の `kind`（例: `homograph`）が付きます。
+  高リスク TLD / 平文 HTTP の判定。既定では**同期処理・完全オフライン**で、URL はどこにも送信せず、
+  対象ページを取得もしません。アプリのリンク確認の画面で、人がネットワークの確認をオンにしたときだけ（既定はオフ。このツールからはオンにできません）、
+  リダイレクトを `HEAD` で辿り（内部アドレスへは行かず、2048 文字まで、1 分 10 回まで）、証明書の日付を読み、メールアドレスの DNS を調べます。各リスク要因には言語非依存の `kind`（例: `homograph`）が付きます。
 - `audit_secrets` — 文字列・ファイル・ディレクトリ（再帰）から API キー（OpenAI、Anthropic、
   GitHub、AWS、HuggingFace、Google AI/Gemini、Slack、Stripe）や SSH/RSA 秘密鍵を、正規表現と
   シャノンエントロピー評価で検出します。検出値は出力時にマスクされます。
@@ -160,6 +161,8 @@
   `requirements.txt`、`Pipfile.lock`、`poetry.lock`、`Cargo.lock`、`Gemfile.lock`、
   `composer.lock`、`go.sum`、`pom.xml`）を同じローカルマップと照合します。`tier` と `format: "sarif"` は
   `run_package_cve_scan` と同じです。ネットワーク通信なし。
+- `run_container_version_check` — 動作中の各 Docker コンテナについて、環境変数が示す上流ソフトウェアの版（nginx、PostgreSQL）を、プロジェクトが公表した脆弱性情報と照合します。読むのは `docker ps` / `docker inspect` だけで、コンテナ内では何も実行せず、版以外の環境変数は捨てます。通信はしません。
+- `run_container_image_scan` — この Mac にある 1 つのイメージについて、`docker save` のレイヤーからパッケージ DB をメモリ上で読み（取得も書き込みもしません）、ディストリビューションのローカルの CVE マップ（Alpine、Debian、Ubuntu）と照合します。通信はしません。
 - `run_package_lifecycle_script_scan` — 指定フォルダの `node_modules` にある `package.json` の
   ライフサイクルスクリプト（preinstall / install / postinstall / prepare）の棚卸し。各項目に
   参考用の `isDangerPattern` が付きます。脅威の判定ではなく一覧です。ネットワーク通信なし・
@@ -313,7 +316,7 @@ RoamSwitch アプリのバンドル内で動く場合、このコードはアプ
   `run_npm_audit_signatures`（npm レジストリ）だけです。ローカル内の通信として、
   `get_exposed_ports` の `127.0.0.1` プローブ、既定で無効なオプトイン機能 `run_active_vuln_scan`
   （これも `127.0.0.1` 限定）、そして診断系ツールがゲートウェイの MAC アドレスを調べるために
-  LAN 内のデフォルトゲートウェイへ送ることのある ICMP ping 1 発があります。`audit_url_safety` はネットワークに一切触れず、URL の取得も行いません。
+  LAN 内のデフォルトゲートウェイへ送ることのある ICMP ping 1 発があります。`audit_url_safety` は、アプリのリンク確認の画面で人がネットワークの確認をオンにしたときだけ（既定はオフ）、リダイレクトを辿る `HEAD` リクエストと、メールアドレスの DNS の問い合わせを行います。内部アドレスへは行きません。
 - **2 つのツールが、RoamSwitch 系の別製品を起動します。** `get_privilege_escalation_paths` と
   `get_access_log_report` は、インストール済みの PathScope / AccessScope を、決まった絶対パスから、
   呼び出したユーザーとして、固定の引数、シェルなしで、署名が有効なときだけ実行します。ほかのツールが

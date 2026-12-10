@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -635,6 +635,9 @@ public enum ContainmentSummaryText {
     public static func browserCredentialAccess(file: String) -> ContainmentSummaryCode {
         ContainmentSummaryCode("browser_credential.access", ["file": file])
     }
+    public static func browserCredentialExcepted(file: String, program: String) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("browser_credential.excepted", ["file": file, "program": program])
+    }
     public static func vulnAcceptanceExpired(package: String, version: String, cve: String, reason: String) -> ContainmentSummaryCode {
         ContainmentSummaryCode("vuln_acceptance.expired", ["package": package, "version": version, "cve": cve, "reason": reason])
     }
@@ -688,12 +691,21 @@ public enum ContainmentSummaryText {
     public static func canary(_ trigger: RansomwareCanaryTrigger) -> ContainmentSummaryCode {
         ContainmentSummaryCode("canary.triggered", ["trigger": trigger.rawValue])
     }
+    /// A decoy removed by ordinary work (a sync, a restore, a cleanup: `DecoyRemoval`), told and put back, not isolated.
+    public static func canaryRemovedOrdinary(file: String, process: String, pid: Int32) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("canary.removed_ordinary", ["file": file, "process": process, "pid": String(pid)])
+    }
     /// `average` / `window`: the entropy figures, kept with two decimals as the sentence shows them.
     public static func entropyBurst(files: Int, average: Double?, window: Double?) -> ContainmentSummaryCode {
         var args = ["files": String(files)]
         if let average { args["average"] = String(format: "%.2f", average) }
         if let window { args["window"] = String(format: "%.2f", window) }
         return ContainmentSummaryCode("ransomware.entropy_files", args)
+    }
+    /// The encrypt-then-remove pair rule (`EncryptedNamePairs`): `files` new files under a format name holding ciphertext, their
+    /// originals removed in the same folders, within `windowSecs` seconds.
+    public static func entropyPairs(files: Int, windowSecs: Int) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("ransomware.entropy_pairs", ["files": String(files), "window": String(windowSecs)])
     }
     /// The slow rule of the entropy guard: `files` made unreadable by one writer within `windowSecs` seconds.
     public static func entropySlow(files: Int, windowSecs: Int) -> ContainmentSummaryCode {
@@ -710,7 +722,7 @@ public enum ContainmentSummaryText {
         ContainmentSummaryCode("ransomware.set_evidence", ["files": String(files), "window": String(windowSecs), "root": root, "k": String(k), "stopped": "2"])
     }
     /// The record a ransomware detection leaves in a build whose ransomware rules stop no process.
-    public static let noFreezeNoteKey = "この版では、ランサムウェアの規則はプロセスを止めません(Air-Gap で通信を止めました)。"
+    public static let noFreezeNoteKey = "書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つからなかったため、プロセスは止めていません(Air-Gap で通信を止めました)。"
     public enum ClickFixPattern: String { case known, base64Osascript = "base64_osascript", base64PipeShell = "base64_pipe_shell",
                                               base64ShellRun = "base64_shell_run" }
     /// `name`: the signature name, for `.known` only.
@@ -751,6 +763,16 @@ public enum ContainmentSummaryText {
     static let unknownWriterKey = "書き込んだプログラムを拡張機能が特定できなかったため、一時停止したプロセスはありません。"
     static let noParentKey = "それを起動した親のプロセスも、すでに終わっていたか見つからなかったため、止めていません。"
     static let notPausedActionKey = "通信は隔離しましたが、書き込むプロセスが動いている間は、この Mac の中のファイルの書き換えは止まりません。アクティビティモニタで、心当たりのないプロセスやスクリプトが動いていないか確かめ、あれば終了してください。影響を受けた可能性のあるファイルは、緊急画面で確認できます。安全を確認できたら、メニューバーの「Air-Gap隔離を解除する」で解除してください。"
+    /// `pause` = `chain` (`RansomChainFreeze`): the writer's chain ran new unpackaged code in an attacker's place.
+    static let chainPausedKey = "書き込んだ処理か、それを起動したプログラムに、パッケージに入っていない新しいコード %1$@ がありました(%2$@)。それを動かしていた %3$@ (PID %4$@) と、それが起動したプロセスを一時停止しました。"
+    static let chainShellPausedKey = "対話のシェル %1$@ (PID %2$@) も一時停止しました。"
+    /// Why the code counts as an attacker's, by `RansomChainFreeze.Place.rawValue`.
+    static let chainPlaceKeys: [String: String] = [
+        "attacker_place": "攻撃者がコードを置く場所(一時フォルダー、ダウンロード、共有フォルダー、外部のボリューム、キャッシュ)",
+        "quarantined": "ダウンロードの印(com.apple.quarantine)が付いたファイル",
+        "hidden_home": "ホームの隠しフォルダー",
+        "service_root": "端末のないサービス(cron、ssh のコマンド、launchd の定期実行)から始まった処理",
+    ]
     /// Why the writer's parent was not paused (`ESBurstEvaluator.LoopFreezeRefusal`), by the value of `why`.
     static let parentRefusedKeys: [String: String] = [
         "system_first": "起動した親は macOS の最初のプロセス %1$@ (PID %2$@) で、止めるとシステム全体が止まるため、止めていません。",
@@ -795,6 +817,16 @@ public enum ContainmentSummaryText {
             return parts.joined(separator: sep)
         case "unknown":
             return loc(unknownWriterKey, localeCode: lang) + sep + loc(notPausedActionKey, localeCode: lang)
+        case "chain":
+            // The writer's chain ran new unpackaged code in an attacker's place (`RansomChainFreeze`): its process was paused, and the
+            // interactive shell above when there was one. The notice writes its own lines (`RansomChainFreeze.noticeLines`).
+            guard !forNotice, let code = a["code"], let runner = a["runner"], let pidText = a["runner_pid"], let pid = Int32(pidText) else { return nil }
+            let place = a["place"].flatMap { chainPlaceKeys[$0] }.map { loc($0, localeCode: lang) } ?? ""
+            var text = String(format: loc(chainPausedKey, localeCode: lang), code, place, runner, pidText)
+            if let shell = a["shell"], let spid = a["shell_pid"] {
+                text += sep + String(format: loc(chainShellPausedKey, localeCode: lang), shell, spid)
+            }
+            return text + sep + String(format: loc(pausedResumeKey, localeCode: lang), pid, pid)
         default:
             return nil
         }
@@ -820,6 +852,7 @@ public enum ContainmentSummaryText {
         }
         switch c.code {
         case "browser_credential.access": return f("ブラウザ認証情報ストア(%@)への不審なアクセスを検知", ["file"])
+        case "browser_credential.excepted": return f("ブラウザ認証情報ストア(%1$@)へのアクセスを、利用者が除外したプログラム(%2$@)のものとして、通知せずに記録しました", ["file", "program"])
         case "vuln_acceptance.expired":
             return f("脆弱性の受容が期限切れになりました: %@ %@ の %@。再び要対応として表示します。受容した理由: %@", ["package", "version", "cve", "reason"])
         case "network_settings.changed": return loc("ネットワーク設定の変化を検知(DNS・ルーター・プロキシ)", localeCode: lang)
@@ -851,6 +884,7 @@ public enum ContainmentSummaryText {
             guard a["repeated"] == "1" else { return title + " — " + process }
             return title + " — " + process + " " + loc("(5分以内の同じ検知の繰り返し。通知はしていません)", localeCode: lang)
         case "reverse_shell.suspected": return f("リバースシェルの疑い: %1$@ が %2$@ に接続", ["process", "peer"])
+        case "canary.removed_ordinary": return f("おとりのファイル %1$@ を %2$@(PID %3$@)が消しました。同期や後片付けとみて、通信は止めていません", ["file", "process", "pid"])
         case "canary.triggered":
             switch a["trigger"].flatMap(RansomwareCanaryTrigger.init(rawValue:)) {
             case .deletedOrRenamed: return loc("不審なファイルの削除または拡張子改ざんを検知", localeCode: lang)
@@ -864,9 +898,9 @@ public enum ContainmentSummaryText {
             let base: String
             switch (average, window) {
             case (let average?, let window?):
-                base = locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(全体で判定したファイルの平均エントロピー %.2f、一部分だけで判定したファイルの最も高い窓 %.2f)", localeCode: lang, files, average, window)
+                base = locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(全体で判定したファイルの平均エントロピー %.2f、一部分だけで判定したファイルは、区切った区間のうち最も高いエントロピー %.2f)", localeCode: lang, files, average, window)
             case (nil, let window?):
-                base = locFormat("%d件のファイルで、一部分が高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(最も高い窓のエントロピー %.2f)", localeCode: lang, files, window)
+                base = locFormat("%d件のファイルで、一部分が高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(区切った区間のうち最も高いエントロピー %.2f)", localeCode: lang, files, window)
             case (let average, nil):
                 base = locFormat("%d件のファイルで高エントロピー(暗号化済みの疑いがある)な書き込みを検知しました(平均エントロピー %.2f)", localeCode: lang, files, average ?? 0.0)
             }
@@ -875,12 +909,15 @@ public enum ContainmentSummaryText {
             guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init), let root = a["root"], let k = a["k"].flatMap(Int.init) else { return nil }
             // Positional: the window and the threshold are not counts of files to group; the folder is a name.
             if a["stopped"] == "2" {
-                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、通信を隔離しました。書き込んだプログラムは止めていません(この版では、ランサムウェアの規則はプロセスを止めません)。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
+                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、通信を隔離しました。書き込んだプログラムは止めていません(書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つかりませんでした)。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
             }
             if a["stopped"] == "0" {
                 return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達しましたが、書き込んだプログラムは特定できなかったため、止めたプログラムはありません。通信を隔離しました。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
             }
             return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、書き込んだプログラムを止めました。心当たりがなければ、そのままにして、通知の案内に従ってください。正当な作業なら、再開の手順で再開できます", localeCode: lang), files, window, root, k)
+        case "ransomware.entropy_pairs":
+            guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init) else { return nil }
+            return withPause(String(format: loc("暗号化して元を消す形を検知しました。%2$d秒の間に、%1$d件のファイルが、圧縮・暗号化・メディアの形式の名前(.gpg、.age、.zip、.wasm など)の暗号文として作られ、同じフォルダーで元のファイルが消されました", localeCode: lang), files, window), a, lang)
         case "ransomware.entropy_slow":
             guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init) else { return nil }
             // Positional: the window is a length of time, not a count of files ("300", not a grouped figure).
@@ -905,8 +942,8 @@ public enum ContainmentSummaryText {
                 guard pieces.count == 2 else { return nil }
                 let kind: String
                 switch pieces[0] {
-                case "changed": kind = loc("変更", localeCode: lang)
-                case "deleted": kind = loc("削除", localeCode: lang)
+                case "changed": kind = loc("変更あり", localeCode: lang)
+                case "deleted": kind = loc("削除済み", localeCode: lang)
                 case "new": kind = loc("新規追加", localeCode: lang)
                 default: return nil
                 }

@@ -38,7 +38,7 @@ block traffic, no license or payment code, no UI. Just the code that *observes* 
 
 ## Tools exposed (`tools/list`)
 
-41 tools (the length of `toolDefinitions` in `MCPServer.swift`, which is what `tools/list` returns).
+43 tools (the length of `toolDefinitions` in `MCPServer.swift`, which is what `tools/list` returns).
 Every one only reads, except three that also write local state, so their MCP `readOnlyHint` is
 `false`: `run_active_vuln_scan` (appends one row per probe to its scan-history file),
 `audit_security_logs` (saves the log-template baseline and records new patterns in the notification
@@ -104,7 +104,11 @@ address.
 ### Offline auditing
 
 - `audit_url_safety` — phishing / Unicode homograph / brand-subdomain spoofing / high-risk TLD /
-  plaintext HTTP. **Synchronous and fully offline**; the URL is sent nowhere and is never fetched.
+  plaintext HTTP. By default **synchronous and fully offline**: the URL is sent nowhere and is never fetched.
+  If the user turns on the network checks in the app's link check window (off by default; a person
+  turns it on, this tool cannot), it also follows the link's redirects with `HEAD` requests (never to
+  internal addresses, at most 2048 characters, 10 calls a minute), reads the certificate dates and looks
+  up the DNS records of an email address.
   Each risk factor carries a language-independent `kind` (e.g. `homograph`).
 - `audit_secrets` — API keys (OpenAI, Anthropic, GitHub, AWS, HuggingFace, Google AI/Gemini,
   Slack, Stripe) and SSH/RSA private keys in a string, a file, or a directory tree, via regex
@@ -172,6 +176,8 @@ address.
   `requirements.txt`, `Pipfile.lock`, `poetry.lock`, `Cargo.lock`, `Gemfile.lock`,
   `composer.lock`, `go.sum`, `pom.xml`) in the given folders vs. the same local map. Same `tier` and
   `format: "sarif"` as `run_package_cve_scan`. No network.
+- `run_container_version_check` — for each running Docker container, the upstream software version its environment states (nginx, PostgreSQL) against the project's published security advisories. Reads `docker ps` / `docker inspect` only; executes nothing in a container, discards every other environment variable, no network.
+- `run_container_image_scan` — one image already on this Mac: reads the package database from its layers in memory (`docker save`, nothing pulled or written) and compares it with the local distribution CVE map (Alpine, Debian, Ubuntu). No network.
 - `run_package_lifecycle_script_scan` — inventory of `package.json` lifecycle scripts
   (preinstall / install / postinstall / prepare) in the given folders' `node_modules`, each with
   a reference-only `isDangerPattern` flag. A list, not a threat verdict. No network, executes
@@ -337,7 +343,7 @@ system state directly.
   `run_npm_audit_signatures` (npm registry). Local-only traffic: the `127.0.0.1` probe in
   `get_exposed_ports`, the opt-in, off-by-default `run_active_vuln_scan` (also `127.0.0.1`-only),
   and the single ICMP ping to the LAN's default gateway that the diagnostic tools may send to look
-  up its MAC address. `audit_url_safety` never touches the network and never fetches the URL.
+  up its MAC address. `audit_url_safety` touches the network only after a person turns on its network checks in the app's link check window (off by default): `HEAD` requests along the link's redirects, never to internal addresses, and DNS lookups for an email address.
 - MIT licensed.
 
 ## This is a mirror — do not edit here

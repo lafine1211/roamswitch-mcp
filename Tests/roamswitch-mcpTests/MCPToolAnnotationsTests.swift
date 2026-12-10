@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.3.3 (build 234). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.0 (build 236). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -40,12 +40,12 @@ final class MCPToolAnnotationsTests: XCTestCase {
         }
     }
 
-    func testOnlyTheNpmRegistryToolIsOpenWorld() {
+    func testOnlyTheNpmRegistryToolAndTheOptInLinkCheckAreOpenWorld() {
         let openWorld = MCPServer.toolDefinitionsForTesting().compactMap { tool -> String? in
             guard (tool["annotations"] as? [String: Any])?["openWorldHint"] as? Bool == true else { return nil }
             return tool["name"] as? String
         }
-        XCTAssertEqual(openWorld, ["run_npm_audit_signatures"])
+        XCTAssertEqual(openWorld.sorted(), ["audit_url_safety", "run_npm_audit_signatures"])
         // run_active_vuln_scan reaches 127.0.0.1 only.
         let active = MCPServer.toolDefinitionsForTesting().first { $0["name"] as? String == "run_active_vuln_scan" }
         XCTAssertEqual((active?["annotations"] as? [String: Any])?["openWorldHint"] as? Bool, false)

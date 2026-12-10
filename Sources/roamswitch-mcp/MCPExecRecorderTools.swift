@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.3.3 (build 234).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -237,6 +237,47 @@ final class MCPExecSearchThrottle {
 /// Answers an `ExecMCPMailbox.Request` (nil = no answer). The default asks the
 /// running RoamSwitch app; tests inject a closure.
 typealias ExecReadTransport = (ExecMCPMailbox.Request) -> ExecMCPMailbox.Response?
+
+/// The paused-process list of `get_canary_status`: the helper's ledger (root-only) through the same mailbox as the exec log. Read only.
+enum MCPPausedProcesses {
+    /// A short wait: the status tool must not hang for 8 seconds when the app is not running.
+    static let waitSecs: Double = 3
+
+    static let mailboxTransport: ExecReadTransport = { ExecMCPMailbox.submitAndWait($0, timeout: MCPPausedProcesses.waitSecs) }
+
+    static let why = "The helper pauses a process (SIGSTOP, not an end) when a decoy file RoamSwitch placed (a file nobody normally opens) was changed or removed, or when the process that wrote like encryption, or its parent, is code newly placed in a temporary or download folder. A paused process cannot write, and the processes it started are paused with it. The detection that caused it is the newest entry of recentIncidents (suspectedProcess, timestamp)."
+
+    static let howToRelease = [
+        "Decide whether the process is something the person started (compression, conversion, a backup, a build) by looking at its path and name; one under a download or temporary folder, or one the person does not recognize, is not.",
+        "Release in the RoamSwitch menu: 復旧とアンインストール > 一時停止中のプロセスを確認… (Recovery and Uninstall > Check paused processes…): 'Resume all' continues them where they stopped, 'End all' ends them (each is checked against its start time, so a reused pid is not touched). The same choice is offered when the Air-Gap is released.",
+        "From Terminal, `sudo kill -TERM <pid>` makes the helper end the process; `kill -KILL` and `kill -CONT` from other programs are refused while the protection of paused processes runs.",
+        "Files the process changed can be restored from the snapshot taken before the encryption (menu: ランサムウェア復旧… / Ransomware Recovery; see get_ransomware_recovery_snapshots). This tool cannot resume, end or change anything.",
+    ]
+
+    static let note = "Read only. The list comes from the helper's ledger on disk, so it also holds processes paused by an earlier run of the app; a process the person has already ended is no longer listed."
+
+    static func read(transport: ExecReadTransport = mailboxTransport, now: Date = Date()) -> MCPPausedProcessesPayload {
+        func unavailable(_ reason: String) -> MCPPausedProcessesPayload {
+            MCPPausedProcessesPayload(available: false, unavailableReason: reason, count: 0, processes: [], why: why, howToRelease: howToRelease, note: note)
+        }
+        guard let response = transport(ExecMCPMailbox.Request(op: "frozen")) else { return unavailable("app_not_running") }
+        guard response.ok else {
+            let known: Set<String> = ["pro_required", "helper_unavailable", "rate_limited"]
+            return unavailable(response.error.flatMap { known.contains($0) ? $0 : nil } ?? "bad_answer")
+        }
+        guard let items = response.frozen else { return unavailable("bad_answer") }
+        let iso = ISO8601DateFormatter()
+        let processes = items.prefix(ExecMCPMailbox.maxFrozenItems).map { item -> MCPPausedProcessPayload in
+            let path = ExecOutputSanitizer.clean(item.path)
+            return MCPPausedProcessPayload(
+                pid: item.pid, name: (path as NSString).lastPathComponent, path: path,
+                pausedAt: iso.string(from: Date(timeIntervalSince1970: item.frozenAt)),
+                pausedForSeconds: max(0, Int(now.timeIntervalSince1970 - item.frozenAt)), confirmed: !item.pending)
+        }
+        return MCPPausedProcessesPayload(available: true, unavailableReason: nil, count: items.count, processes: processes,
+                                         why: why, howToRelease: howToRelease, note: note)
+    }
+}
 
 /// Read-only `search_exec_events` / `get_process_tree`. The exec log is
 /// root-only (0700/0600: command lines may hold secrets) and this MCP process
