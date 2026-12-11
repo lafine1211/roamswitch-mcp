@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -300,6 +300,30 @@ struct BeaconExclusionProgram: Equatable, Codable {
     var value: String
 }
 
+/// How an exclusion was added, kept in `BeaconUserExclusion.source` for the window and the MCP status. A text of lower-case
+/// letters and `_` (at most 32), so a saved list can never carry anything else through it.
+enum BeaconExclusionSource {
+    /// The notice's button "この会社の通知を止める" (periodic traffic).
+    static let noticeCompany = "notice_company"
+    /// The notice's button "このプログラムの通知を止める" (periodic traffic).
+    static let noticeProgram = "notice_program"
+    /// The notice's button "この通信先だけ止める" (periodic traffic).
+    static let noticeDestination = "notice_destination"
+    /// Typed in the window.
+    static let typed = "typed"
+    /// A button of a browser-credential notice (company or program).
+    static let credentialNotice = "credential_notice"
+    static let known = [noticeCompany, noticeProgram, noticeDestination, typed, credentialNotice]
+
+    static func clean(_ s: String?) -> String? {
+        guard let s, !s.isEmpty, s.utf8.count <= 32, s.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7a) || $0 == 0x5f }) else { return nil }
+        return s
+    }
+
+    /// The source of the button of a periodic-traffic notice that adds `kind`.
+    static func notice(kind: BeaconExclusionKind) -> String { kind == .teamID ? noticeCompany : noticeProgram }
+}
+
 struct BeaconUserExclusion: Equatable, Codable {
     var kind: BeaconExclusionKind
     var value: String
@@ -309,13 +333,17 @@ struct BeaconUserExclusion: Equatable, Codable {
     var note: String
     /// Only for `.destination`: the program that has to match as well. nil: any program, an unknown one included.
     var program: BeaconExclusionProgram?
+    /// How the entry came to be (one of `BeaconExclusionSource`). Display only (the window, `get_guard_status`); never used to
+    /// decide anything. nil for an entry an earlier version saved, and for a value this version does not know how to show.
+    var source: String?
 
-    init(kind: BeaconExclusionKind, value: String, addedAt: Int, note: String, program: BeaconExclusionProgram? = nil) {
+    init(kind: BeaconExclusionKind, value: String, addedAt: Int, note: String, program: BeaconExclusionProgram? = nil, source: String? = nil) {
         self.kind = kind
         self.value = value
         self.addedAt = addedAt
         self.note = note
         self.program = program
+        self.source = BeaconExclusionSource.clean(source)
     }
 
     /// An entry from an earlier version has no `program`. A kind this version does not know, or a `program` that is
@@ -328,6 +356,8 @@ struct BeaconUserExclusion: Equatable, Codable {
         addedAt = try c.decode(Int.self, forKey: .addedAt)
         note = try c.decode(String.self, forKey: .note)
         program = try c.decodeIfPresent(BeaconExclusionProgram.self, forKey: .program)
+        // Absent in a list an earlier version saved; a value of another type or an odd one reads as absent (display only).
+        source = BeaconExclusionSource.clean(try? c.decodeIfPresent(String.self, forKey: .source))
     }
 
     /// The same entry as the person sees it: kind, value and paired program (the note and the time are not part of it).
@@ -869,7 +899,7 @@ enum BeaconExclusionStore {
             return nil
         }
         guard valid(value, kind: kind) else { return nil }
-        return BeaconUserExclusion(kind: kind, value: value, addedAt: now, note: String(note.prefix(80)))
+        return BeaconUserExclusion(kind: kind, value: value, addedAt: now, note: String(note.prefix(80)), source: BeaconExclusionSource.typed)
     }
 
     /// `list` with `entry` added (the same kind, value and paired program replaces the old one). At the cap nothing is added

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -41,7 +41,13 @@ public enum NotificationHistory {
     static func defaultDomain(underTests: Bool) -> UserDefaults { underTests ? testScratch : appDomain }
 
     /// The app's preferences domain (`AppLanguage.sharedDefaults`), named here so the watchdog can use it too.
-    private static let appDomain = UserDefaults(suiteName: "com.tetsuharu.RoamSwitch") ?? .standard
+    /// Same name as `AppLanguage.preferencesDomain` (this file is also built into the watchdog, which has no `AppLanguage`):
+    /// the unit-test host has its own bundle ID in the `Test` configuration, and the real domain is never named there.
+    private static let appDomain: UserDefaults = {
+        var name = "com.tetsuharu.RoamSwitch"
+        if NSClassFromString("XCTestCase") != nil, let host = Bundle.main.bundleIdentifier { name = host }
+        return UserDefaults(suiteName: name) ?? .standard
+    }()
 
     /// A unit-test run is hosted by the app itself, so its `.sharedDefaults` is the installed app's own domain: every
     /// notification a test raised (clipboard, DYLD, USB ...) landed in the owner's real history. Under XCTest the

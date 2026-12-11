@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -67,8 +67,20 @@ public final class LinkFilterEngine {
     private var lastMTimes: [String: Date] = [:]
     private var lastReported: [String: Date] = [:]
 
-    private init() {
-        let base = URL(fileURLWithPath: Self.stateDir, isDirectory: true)
+    /// A feed (re)load in flight on `feedQueue`. While true the old tables stay in force.
+    private var feedLoading = false
+    private let feedQueue = DispatchQueue(label: "roamswitch.linkfilter.feedload", qos: .utility)
+    private let feedGroup = DispatchGroup()
+    /// How many times the feed/ja3 files were parsed (tests assert "no reload while unchanged").
+    private(set) var feedLoadCount = 0
+
+    private convenience init() {
+        self.init(baseDirectory: Self.stateDir)
+    }
+
+    /// Tests point this at a temp directory.
+    init(baseDirectory: String) {
+        let base = URL(fileURLWithPath: baseDirectory, isDirectory: true)
         feedURL = base.appendingPathComponent("feed.txt")
         ja3URL = base.appendingPathComponent("ja3.txt")
         extraURL = base.appendingPathComponent("extra.txt")
@@ -76,7 +88,14 @@ public final class LinkFilterEngine {
         modeURL = base.appendingPathComponent("mode")
         eventsURL = base.appendingPathComponent("events.log")
         reloadIfChanged(force: true)
+        waitForFeedLoad()
     }
+
+    /// Blocks until a running feed reload has swapped in its tables (init and tests only).
+    func waitForFeedLoad() { feedGroup.wait() }
+    /// Tests: let the next verdict re-check the files instead of waiting out the 3 s debounce.
+    func expireDebounceForTests() { lock.lock(); lastLoad = .distantPast; lock.unlock() }
+    var isFeedLoadingForTests: Bool { lock.lock(); defer { lock.unlock() }; return feedLoading }
 
     /// The current published mode (used by the filter to decide what to do with
     /// a flow it can't name, e.g. QUIC).
@@ -272,20 +291,26 @@ public final class LinkFilterEngine {
 
     /// Caller holds `lock`. `includeFeed: false` reloads only the small
     /// user-controlled files, leaving the (tens-of-MB) feed untouched.
+    ///
+    /// The feed and JA3 files are parsed on `feedQueue`, never under `lock`: the tables are built
+    /// off-thread and swapped in under the lock in one step. Until then the old tables decide, so a
+    /// known-bad host stays blocked during a reload and a flow never waits for the parse.
     private func reloadLocked(force: Bool, includeFeed: Bool) {
-        var feedChanged = false
         var smallChanged = force
-        let urls = includeFeed ? [feedURL, ja3URL, extraURL, allowURL, modeURL] : [extraURL, allowURL, modeURL]
-        for url in urls {
+        for url in [extraURL, allowURL, modeURL] {
             let m = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil
             if lastMTimes[url.path] != m {
                 lastMTimes[url.path] = m
-                if url == feedURL || url == ja3URL { feedChanged = true } else { smallChanged = true }
+                smallChanged = true
             }
         }
-        if includeFeed, feedChanged {
-            feedHosts = Self.hosts(from: feedURL)
-            ja3Hashes = Self.ja3Hashes(from: ja3URL)
+        if includeFeed, !feedLoading {
+            var feedChanged = false
+            for url in [feedURL, ja3URL] {
+                let m = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil
+                if lastMTimes[url.path] != m { feedChanged = true }
+            }
+            if feedChanged { startFeedLoadLocked() }
         }
         guard smallChanged else { return }
         extraHosts = Self.hosts(from: extraURL)
@@ -296,11 +321,49 @@ public final class LinkFilterEngine {
         }
     }
 
+    /// Caller holds `lock`.
+    private func startFeedLoadLocked() {
+        feedLoading = true
+        feedLoadCount += 1
+        let urls = [feedURL, ja3URL]
+        // Remember the mtimes seen before reading: a change during the read triggers another load.
+        var seen: [String: Date?] = [:]
+        for url in urls {
+            seen[url.path] = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil
+        }
+        feedGroup.enter()
+        feedQueue.async { [self] in
+            defer { feedGroup.leave() }
+            let newFeed = Self.readHosts(from: feedURL)
+            let newJA3 = Self.readJA3(from: ja3URL)
+            lock.lock()
+            // An existing file that could not be read keeps the old table and is retried next time.
+            if let f = newFeed { feedHosts = f; lastMTimes[feedURL.path] = seen[feedURL.path] ?? nil }
+            else { lastMTimes[feedURL.path] = Date.distantPast }
+            if let j = newJA3 { ja3Hashes = j; lastMTimes[ja3URL.path] = seen[ja3URL.path] ?? nil }
+            else { lastMTimes[ja3URL.path] = Date.distantPast }
+            feedLoading = false
+            lock.unlock()
+        }
+    }
+
+    /// nil = the file exists but could not be read (keep the old table); a missing file is an empty set.
+    private static func readText(_ url: URL) -> String? {
+        if !FileManager.default.fileExists(atPath: url.path) { return "" }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+    private static func readHosts(from url: URL) -> Set<String>? { readText(url).map(parseHosts) }
+    private static func readJA3(from url: URL) -> Set<String>? { readText(url).map(parseJA3) }
+
     private static func hosts(from url: URL) -> Set<String> {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return parseHosts(text)
+    }
+
+    static func parseHosts(_ text: String) -> Set<String> {
         var out = Set<String>()
         for raw in text.split(separator: "\n") {
-            let line = raw.split(separator: "#", maxSplits: 1).first
+            let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first
                 .map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
             if line.isEmpty { continue }
             // tolerate "0.0.0.0 host" hosts-file lines
@@ -312,11 +375,10 @@ public final class LinkFilterEngine {
 
     /// Parses `ja3.txt`: one lowercase-hex MD5 hash per line, `#` comments,
     /// blank lines ignored — the JA3 counterpart to `hosts(from:)`.
-    private static func ja3Hashes(from url: URL) -> Set<String> {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    static func parseJA3(_ text: String) -> Set<String> {
         var out = Set<String>()
         for raw in text.split(separator: "\n") {
-            let line = raw.split(separator: "#", maxSplits: 1).first
+            let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first
                 .map(String.init)?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
             guard line.count == 32, line.allSatisfy(\.isHexDigit) else { continue }
             out.insert(line)
@@ -357,12 +419,171 @@ public final class LinkFilterEngine {
     /// skeleton too; without this exclusion every visit to the real
     /// apple.com/paypal.com would self-flag as impersonating itself.
     static func isHomographBrandImpersonation(_ host: String) -> Bool {
-        let label = host.split(separator: ".").first.map(String.init) ?? host
-        let skel = skeleton(label)
-        for (brand, brandSkel) in protectedBrandSkeletons where skel == brandSkel && label != brand {
-            return true
+        homographBrand(host) != nil
+    }
+
+    /// The protected brand a host imitates with look-alike characters, digits, symbols or a hyphen, if any. The same rules
+    /// as the Linux edition (`roamswitch-core::link_guard::homograph` and `link_safety::homograph_brand_of`); both read
+    /// the same table of hosts (`homograph_test_vectors.tsv`):
+    /// - a label in punycode (`xn--`) is read in Unicode first;
+    /// - every label of the host is compared, not only the first;
+    /// - the label and the brand are both folded to ASCII look-alikes (Cyrillic and Greek letters, `0 1 3 4 5 7 $ @ |`,
+    ///   fullwidth letters), and everything but ASCII letters and digits is dropped, so `pay-pal` reads as `paypal`;
+    /// - a label that is the brand's own spelling is not an imitation; a brand of two letters (`au`) is matched only by
+    ///   a label with a non-ASCII letter (`4u` and `a-u` are not "au");
+    /// - names under a brand's own domain (not the part a cloud service's customers name) and under a suffix that only an
+    ///   institution can register (`.go.jp`, `.ac.jp`, ...) are not imitations: `e-tax.nta.go.jp` is the National Tax
+    ///   Agency's e-Tax, and `e-tax` spells the brand `etax` with a hyphen.
+    /// `isBrandComboSquat` below is a different check and keeps its own folding.
+    static func homographBrand(_ host: String) -> String? {
+        var h = host.lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
+        if isOfficialBrandName(h) || restrictedSuffixes.contains(where: { h.hasSuffix($0) }) { return nil }
+        for rawLabel in h.split(separator: ".", omittingEmptySubsequences: true) {
+            let label = decodedLabel(String(rawLabel))
+            let asciiOnly = label.unicodeScalars.allSatisfy { $0.isASCII }
+            let skel = homographSkeleton(label)
+            for (brand, brandSkel) in homographBrandSkeletons {
+                if brand.count < 3 && asciiOnly { continue }
+                if skel == brandSkel && (!asciiOnly || label != brand) { return brand }
+            }
         }
-        return false
+        return nil
+    }
+
+    /// The brands whose look-alikes are blocked: the same list as the Linux edition's `PROTECTED` (which now also holds the six
+    /// the Mac edition had: `aeon`, `amex`, `au`, `icloud`, `jcb`, `office365`). The comparison uses each brand's skeleton.
+    static let homographBrands: [String] = [
+        "apple", "google", "youtube", "gmail", "microsoft", "outlook", "office", "paypal", "amazon", "facebook",
+        "instagram", "whatsapp", "netflix", "linkedin", "twitter", "binance", "coinbase", "metamask", "chase",
+        "wellsfargo", "citibank", "hsbc", "barclays", "dhl", "fedex", "ups", "rakuten", "mufg", "smbc", "mizuho",
+        "yuucho", "jpbank", "paypay", "mercari", "line", "yamato", "kuroneko", "sagawa", "jppost", "nexco", "docomo",
+        "softbank", "aupay", "etax", "amazoncojp", "aeon", "amex", "au", "icloud", "jcb", "office365",
+    ]
+
+    private static let homographBrandSkeletons: [(String, String)] =
+        homographBrands.map { ($0, homographSkeleton($0)) }
+
+    /// A label in Unicode: `xn--...` is decoded (RFC 3492); a label that does not decode stays as it is.
+    private static func decodedLabel(_ label: String) -> String {
+        guard label.hasPrefix("xn--") else { return label }
+        return punycodeDecode(String(label.dropFirst(4))) ?? label
+    }
+
+    /// RFC 3492 decoding of the part after `xn--`; nil when the text is not valid punycode.
+    static func punycodeDecode(_ input: String) -> String? {
+        let base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700
+        var n = 128, i = 0, bias = 72
+        var output: [UInt32] = []
+        var rest = Substring(input)
+        if let delim = input.lastIndex(of: "-") {
+            for c in input[..<delim].unicodeScalars {
+                guard c.isASCII else { return nil }
+                output.append(c.value)
+            }
+            rest = input[input.index(after: delim)...]
+        }
+        func digit(_ c: Unicode.Scalar) -> Int? {
+            switch c.value {
+            case 48...57: return Int(c.value) - 22
+            case 65...90: return Int(c.value) - 65
+            case 97...122: return Int(c.value) - 97
+            default: return nil
+            }
+        }
+        func adapt(_ delta: Int, _ points: Int, _ first: Bool) -> Int {
+            var d = first ? delta / damp : delta / 2
+            d += d / points
+            var k = 0
+            while d > ((base - tMin) * tMax) / 2 { d /= base - tMin; k += base }
+            return k + (base - tMin + 1) * d / (d + skew)
+        }
+        var it = rest.unicodeScalars.makeIterator()
+        while let first = it.next() {
+            let oldI = i
+            var w = 1
+            var k = base
+            var c: Unicode.Scalar? = first
+            while true {
+                guard let ch = c, let d = digit(ch) else { return nil }
+                let (mul, overflow1) = d.multipliedReportingOverflow(by: w)
+                let (sum, overflow2) = i.addingReportingOverflow(mul)
+                if overflow1 || overflow2 { return nil }
+                i = sum
+                let t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias)
+                if d < t { break }
+                let (nw, overflow3) = w.multipliedReportingOverflow(by: base - t)
+                if overflow3 { return nil }
+                w = nw
+                k += base
+                c = it.next()
+            }
+            bias = adapt(i - oldI, output.count + 1, oldI == 0)
+            n += i / (output.count + 1)
+            i %= output.count + 1
+            guard n <= 0x10FFFF, Unicode.Scalar(UInt32(n)) != nil else { return nil }
+            output.insert(UInt32(n), at: i)
+            i += 1
+        }
+        var out = ""
+        for v in output { guard let u = Unicode.Scalar(v) else { return nil }; out.unicodeScalars.append(u) }
+        return out
+    }
+
+    /// The Linux edition's `fold`: a code point to the ASCII look-alike where one is well known.
+    private static func homographFold(_ u: Unicode.Scalar) -> Character {
+        switch u {
+        case "а": return "a"
+        case "е": return "e"
+        case "о": return "o"
+        case "р": return "p"
+        case "с": return "c"
+        case "у": return "y"
+        case "х": return "x"
+        case "ѕ": return "s"
+        case "і", "ї": return "i"
+        case "ј": return "j"
+        case "ӏ": return "l"
+        case "ԁ": return "d"
+        case "ԛ": return "q"
+        case "ԝ": return "w"
+        case "һ": return "h"
+        case "к": return "k"
+        case "м": return "m"
+        case "т": return "t"
+        case "н": return "h"
+        case "в": return "b"
+        case "г": return "r"
+        case "п": return "n"
+        case "ο": return "o"
+        case "ρ": return "p"
+        case "τ": return "t"
+        case "ι": return "i"
+        case "κ": return "k"
+        case "ν": return "v"
+        case "γ": return "y"
+        case "α": return "a"
+        case "ϲ": return "c"
+        case "β": return "b"
+        case "0": return "o"
+        case "1": return "l"
+        case "3": return "e"
+        case "4": return "a"
+        case "5": return "s"
+        case "7": return "t"
+        case "$": return "s"
+        case "@": return "a"
+        case "|": return "l"
+        case "\u{FF21}"..."\u{FF3A}": return Character(Unicode.Scalar(UInt32(97) + (u.value - 0xFF21))!)
+        case "\u{FF41}"..."\u{FF5A}": return Character(Unicode.Scalar(UInt32(97) + (u.value - 0xFF41))!)
+        default:
+            return u.isASCII ? Character(String(u).lowercased()) : Character(u)
+        }
+    }
+
+    /// The label folded to look-alikes, with everything but ASCII letters and digits dropped (the Linux edition's `skeleton`).
+    private static func homographSkeleton(_ label: String) -> String {
+        String(label.unicodeScalars.map(homographFold).filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
     }
 
     /// Common words a credential-harvesting page combines with a brand name
@@ -558,6 +779,12 @@ public final class LinkFilterEngine {
     static let customerNamedSuffixes: [String] = [
         "windows.net", "azure.com", "azureedge.net", "amazonaws.com",
         "googleusercontent.com", "googleapis.com", "withgoogle.com",
+    ]
+
+    /// 政府・自治体・大学・学校など、その種類の組織しか登録できない末尾(Linux の RESTRICTED_SUFFIXES と同じ範囲)。
+    /// この下の名前にブランドの綴りがあっても、似せた名前ではなく、場所や学校の名前である。
+    static let restrictedSuffixes: [String] = [
+        ".lg.jp", ".ac.jp", ".go.jp", ".ed.jp", ".gov", ".edu", ".mil", ".gov.uk", ".ac.uk",
     ]
 
     /// `host`(小文字)が、ブランド自身のドメイン、またはその下の名前か。利用者が名前を決める場所は含めない。

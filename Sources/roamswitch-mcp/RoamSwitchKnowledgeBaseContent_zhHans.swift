@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -227,7 +227,7 @@ extension RoamSwitchKnowledgeBase {
                 • 停止通知:使用通知上的按钮,或在菜单项「已停止的周期性通信通知…」中输入。可以停止的有三种:签名的团队 ID(该开发者的所有程序,签名必须有效)、程序路径(仅该路径)、通信目标(主机名或 IP 地址,端口可省略,必须完全一致)。通知上有停止这家公司通知的按钮、停止这个程序通知的按钮和「仅停止此通信目标」。
                 • 按通信目标停止:「仅停止此通信目标」停止的是通知中的程序与该通信目标的组合,只针对这个程序连接该目标的情况。当一个程序连接很多目标时(例如运行虚拟机的应用),不必再停止整个程序。对于通知无法用团队 ID 或路径指明的程序(shell、解释器、python 或 curl 这类网络工具,或身份不明的程序),这个按钮会针对所有程序停止该目标。
                 • 已停止通知的列表把开发者名称显示为「开发者名称(团队 ID …)」,找不到名称时显示「开发者名称未知(团队 ID …)」。名称是添加条目时从签名中读取的,只用于显示,从不用于匹配。条目没有期限,在您恢复之前一直保持停止。列表最多 64 条,通知上的按钮每天最多能停止 20 条。窗口里的「恢复所有已停止的通知」可以清空列表。已停止的通知不会发送,也不会记入通知历史。
-                • MCP:`get_guard_status` 的 `beaconPeriodicityWatch` 项带有 `userExclusionCount` 和 `userExclusions`(kind、value、配对的程序、developerName、addedAt),只读。无法通过 MCP 停止或恢复任何通知。
+                • MCP:`get_guard_status` 的 `beaconPeriodicityWatch` 项带有 `userExclusionCount` 和 `userExclusions`(kind、value、配对的程序、developerName、addedAt、source),只读。无法通过 MCP 停止或恢复任何通知。`source` 表示该条目的添加方式(通知上的按钮或手动输入)。旧版本保存的条目没有此字段。
                 """,
                 recommendation: "出现通知时,请确认程序的来源和通信目标。认识的话,用通知上的按钮停止它的通知。不认识的话,查看程序的路径、签名和启动它的程序。"
             ),
@@ -342,7 +342,7 @@ extension RoamSwitchKnowledgeBase {
                 summary: "基于已知诈骗网站名单（威胁情报源）和品牌仿冒域名判定，无论使用何种浏览器或应用，都在本机阻止连接钓鱼和诈骗网站。通过内容过滤系统扩展运行，批准前以 /etc/hosts 黑洞（sinkhole）方式代替。",
                 details: """
                 • 模式：「关闭」「先询问（无回应则拦截）」「自动拦截明显的钓鱼网站（推荐）」。默认为自动拦截。可在菜单「恶意软件防护」→「链接保护（钓鱼连接检测）(Pro)」中切换。
-                • 拦截对象：仅限威胁情报源中收录的域名，或品牌名称的 Unicode 同形异义字（homograph）仿冒等明确情况。子域名仿冒、高风险 TLD 等按警告处理。判定引擎和情报源与 Linux 版相同。
+                • 拦截对象：仅限威胁情报源中收录的域名，或用相似字符、数字、符号或连字符仿冒品牌名称等明确情况。子域名仿冒、高风险 TLD 等按警告处理。判定引擎和情报源与 Linux 版相同。品牌仿冒的判定方式：把相似字符、数字和符号换成相近的 ASCII 字母，去掉连字符等符号后，与品牌名比较。会检查主机名的所有标签，punycode（xn--）的名称会先还原为 Unicode。受保护的品牌共 51 个。品牌自身域名之下的名称，以及只有机构才能注册的域名（.go.jp, .lg.jp, .ac.jp, .ed.jp, .gov, .edu, .mil, .gov.uk, .ac.uk）之下的名称，不按品牌仿冒判定。
                 • 系统扩展（推荐）：内容过滤系统扩展 `RoamSwitchLinkFilter` 检查域名解析后的 TCP 通信。除了操作系统的域名解析信息外，还会读取 TLS ClientHello 中的 SNI，因此即使浏览器使用自带的 DoH / DoT 也能判定。在拦截模式下，会阻止无法读取 SNI 的 QUIC（UDP 443），使浏览器回退到 TCP。首次使用需要在系统设置中批准。
                 • JA3 指纹：对于能读取 SNI 的 TLS 连接，还会计算客户端的 JA3 哈希。威胁情报源的更新中不包含 JA3 列表，因此只按域名进行判定。
                 • 安全测试回调服务器：与 interact.sh、oast.*、burpcollaborator.net、oastify.com、dnslog.cn、ceye.io 等漏洞检测工具用来确认攻击是否成功的服务器通信时，只会发出通知。在任何模式下都不会阻止或暂停该通信。
@@ -555,7 +555,7 @@ extension RoamSwitchKnowledgeBase {
                 • 例外(Pro):rsync、restic、Carbon Copy Cloner 这类备份程序按设计就会读取这些文件。使用通知上的按钮,或在菜单项「已停止的浏览器凭据通知…」中输入,即可设为例外。条目是签名的团队 ID(该开发者的所有程序,签名必须有效)或程序路径(仅该路径;路径不带签名,所以之后放在同一路径的其他文件也会匹配)。条目没有期限。列表最多 64 条,通知上的按钮每天最多能停止 20 条。窗口里的「恢复所有已停止的通知」可以清空列表。
                 • 通用工具没有按钮:关于 sh、python、curl 这类 shell、解释器或网络工具的通知不显示按钮,因为设为例外会隐藏通过它运行的所有脚本。这类例外只能在窗口中输入来添加。
                 • 例外访问的处理:不显示横幅,也不产生通知历史条目。它会作为信息(「由用户设为例外」)记入安全活动记录(`get_incident_timeline`,source 为 browserCredentialWatch),不会出现在 `get_browser_credential_watch_status` 的 `recentEvents` 中。监控保持开启,并算作正在运行。
-                • MCP:`get_guard_status` 的 `browserCredentialWatchGuard` 项带有 `userExclusionCount` 和 `userExclusions`(kind、value、developerName、addedAt),只读。无法通过 MCP 添加例外。
+                • MCP:`get_guard_status` 的 `browserCredentialWatchGuard` 项带有 `userExclusionCount` 和 `userExclusions`(kind、value、developerName、addedAt、source),只读。无法通过 MCP 添加例外。`source` 表示该条目的添加方式(通知上的按钮或手动输入)。旧版本保存的条目没有此字段。
                 """,
                 recommendation: "如果不是您自己装的程序,请把通知当作真实情况:查明程序的来源,结束它,并更改该浏览器中保存的密码。只把您有意安装的程序(例如备份工具)设为例外。"
             ),
@@ -868,7 +868,7 @@ extension RoamSwitchKnowledgeBase {
                 • 不适用项的处理：受信任网络上的防火墙和隐身模式、远程登录禁用时的 SSH、辅助程序未连接时的 Sudo 审计将标记为 N/A，并从评分计算中排除。
                 • 22. 新增的受信任证书（证书颁发机构）（`trust_anchors`，网络防御）：针对用户域和管理员域读取 `security dump-trust-settings`。只有当人、管理员或描述文件设置过时，证书才会带有信任设置，所以列出的证书都是有人添加的；Apple 自带的根证书不计入，信任结果为“deny”（不信任）的证书也不计入。如果新增证书的名称看起来像拦截工具（mitm、proxy、charles、fiddler、burp、portswigger、zscaler、netskope、squid、inspection、sslsplit），该项不合格并列出名称（最多 3 个）。其他新增证书（公司根证书、mkcert 等）作为信息显示，该项合格（如果是你自己设置的就没有问题）。无法读取该命令时，该项为“无法确认”。原因：读取加密通信（包括密码和 API 密钥）的代理，需要 Mac 信任它的证书颁发机构。看不到的内容：应用自带的证书，以及证书是何时添加的；新增的证书出现时也不会通知。检测覆盖：T1553.004（部分）。不会更改任何内容，也不会发送任何内容。
                 • 23. 易被利用的漏洞 (已安装的软件)（`package_cve_exposure`，系统健壮性）：检查 Homebrew 软件包和 PHP。将通过 `brew list --versions` 读取的 Homebrew 软件包，与更新程序下发的带签名的已知 CVE 数据（Homebrew 用）以及每天下发的 CISA KEV 列表比对。若 CISA 确认已被利用（KEV）的漏洞，或 EPSS 达到 90% 以上的漏洞，仍留在受影响的版本中，则判为不合格，并显示软件包名和 CVE 编号（状态栏最多 3 个）。风险接受未到期的项目不计入。对于 PHP，读取 Homebrew、MAMP、Herd 和 PATH 中可执行文件的版本，以及 php.ini、FPM 和 Apache 的设置。版本早于修复版本（两个严重漏洞 CVE-2026-109618 和 CVE-2026-109619，修复版本为 8.2.35、8.3.36、8.4.27、8.5.12；8.1 及更早版本没有修复版本），或满足 CVE-2026-115560 的条件（设置为 php_binary 或 php_serialize、应用代码用 ini_set() 切换、upload_progress 已启用，三者同时具备；目前没有修复版本）时判为不合格。mod_php 或启用 upload_progress 等中等及以下的提示不会判为不合格。数据中收录的 Homebrew php 按数据统计，不会重复计算。PHP 可执行文件仅在显示版本时启动。不进行网络通信。结果保留 30 分钟，20 秒内未完成则显示“无法确认”。没有 Homebrew 软件包也没有 PHP 时判为不适用，不计入分数。没有数据时同样显示“无法确认”。无法看到的内容包括：非 Homebrew 安装的 PHP 以外的软件、数据中没有对应条目的漏洞，以及在最新 KEV 列表之后才列入 KEV 的 CVE（详情栏会显示数据版本和 KEV 日期）。PHP 的会话文件由 Web shell 检测规则的扫描读取，不在本项目中。状态栏会显示已安装软件包中数据收录的数量。
-                • 24. 通过 Tailscale 的暴露（`overlay_exposure`，网络防御）：这台 Mac 加入 tailnet 时，检查 tailnet 一侧能看到什么。在没有开启 Tailscale 入站阻止（shields up）的情况下，如果有 SSH、文件共享、远程控制、数据库、无认证的 AI 推理服务器等高风险端口在 tailnet 可达的位置监听，则不合格。只统计绑定在通配地址或 tailnet 地址（100.64.0.0/10、fd7a:115c:a1e0::/48）上的监听，只绑定在局域网地址或回环地址上的监听不计入。ngrok 或 cloudflared 与 Tailscale 同时运行时也不合格（按可执行文件名判断）。作为 Exit Node 或 Subnet 路由对外通告，以及 Tailscale SSH，只显示状态，不算不合格。读取的内容是 `tailscale status --json`（只看是否在运行）、`tailscale debug prefs`（只取 ShieldsUp、AdvertiseRoutes、RunSSH 三项，其余丢弃，不记录密钥等）、监听端口列表和正在运行的程序名。不向外部发送任何内容，也不更改任何设置。找不到 Tailscale 或它没有运行时，该项不适用，不计入分数。当高风险端口可达且入站拦截未开启时，还会读取 `tailscale debug netmap`（只读 PacketFilter，即此设备收到的 ACL 规则；输出中的密钥等会被丢弃，也不记录任何内容）。被这些规则限定为特定单个设备的端口会显示为“N 个来源”，不再指出；没有任何规则允许的端口同样不指出。这绝不表示 ACL 正确。无法确定地读取规则时（命令不被允许或失败、输出不是预期的 JSON、规则使用通配符、范围或能力），判定与没有 ACL 时相同，端口仍会被指出。不会因为有 macOS 防火墙就判为合格。要阻止入站连接，请运行 `sudo tailscale set --shields-up`（这台 Mac 连向其他设备的连接不受影响）。
+                • 24. 通过 Tailscale 的暴露（`overlay_exposure`，网络防御）：这台 Mac 加入 tailnet 时，检查 tailnet 一侧能看到什么。在没有开启 Tailscale 入站阻止（shields up）的情况下，如果有 SSH、文件共享、远程控制、数据库、无认证的 AI 推理服务器等高风险端口在 tailnet 可达的位置监听，则不合格。只统计绑定在通配地址或 tailnet 地址（100.64.0.0/10、fd7a:115c:a1e0::/48）上的监听，只绑定在局域网地址或回环地址上的监听不计入。ngrok 或 cloudflared 与 Tailscale 同时运行时也不合格（按可执行文件名判断）。作为 Exit Node 或 Subnet 路由对外通告，以及 Tailscale SSH，只显示状态，不算不合格。读取的内容是 `tailscale status --json`（只看是否在运行）、`tailscale debug prefs`（只取 ShieldsUp、AdvertiseRoutes、RunSSH 三项，其余丢弃，不记录密钥等）、监听端口列表和正在运行的程序名。不向外部发送任何内容，也不更改任何设置。找不到 Tailscale 或它没有运行时，该项不适用，不计入分数。当高风险端口可达且入站拦截未开启时，还会读取 `tailscale debug netmap`（读取 PacketFilter，即此设备收到的 ACL 规则，以及 Peers（这台 Mac 可见的设备）的数量；Peers 只数个数，不读取内容；输出中的密钥等会被丢弃，也不记录任何内容）。被这些规则限定为特定单个设备的端口会显示为“N 个来源”，不再指出；没有任何规则允许的端口同样不指出。但来源数达到这台 Mac 可见设备的 9 成以上（可见设备至少 5 台）时，视为几乎整个 tailnet 都能访问，仍会指出该端口，并显示“几乎整个 tailnet 都可访问”。这绝不表示 ACL 正确。无法确定地读取规则时（命令不被允许或失败、输出不是预期的 JSON、规则使用通配符、范围或能力），判定与没有 ACL 时相同，端口仍会被指出。不会因为有 macOS 防火墙就判为合格。要阻止入站连接，请运行 `sudo tailscale set --shields-up`（这台 Mac 连向其他设备的连接不受影响）。
                 • 25. SNMP 暴露情况（`snmp_exposure`，端口暴露）：读取 macOS 自带的 SNMP 服务（snmpd）的配置。在 /etc/snmp/snmpd.conf 以及 snmpd.conf.d、snmpd.d 中的 *.conf 里，如果有一行仍使用 SNMP 的默认团体名，且没有限制来源和 OID（rocommunity、rwcommunity，或来源为 default 的 com2sec），则不合格。snmpd 正在监听（UDP 161 绑定在非回环地址）时是强警告；已停止时，警告的含义是一旦启用就会暴露。默认配置只限定了一个 OID，所以合格，且 snmpd 出厂时是禁用的。仅在监听但配置没有问题（例如只用 SNMPv3）时，不判为不合格。只读取配置文件和 `netstat -an -p udp` 的输出，不会启动 snmpd，也不会向外部发送任何通信。团体名不会显示也不会记录。snmpd.conf 里的 include 行不会被跟随。
                 • 26. 受信任网络的识别(链路记录)(`trusted_network_identity`，网络防御)：检查当前连接的已登记网络在登记时是否同时记录了链路的加密类型(Open、WPA2 等)。没有记录的旧登记仅凭网关 MAC 被信任，无法察觉冒用相同 MAC、加密更弱的伪造网络，因此不合格。未连接已登记网络时不适用，也不计入评分。在菜单的“已登记的网络”中选择“在当前网络上重新登记，以记录链路”即可修复(名称和防护级别不变)。只读取本机上的登记列表和已知的网关 MAC，不会向外部发送任何通信。
                 • 27. 容器镜像检查的 Alpine 数据（`container_image_map`，系统健壮性）：检查 MCP 工具 `run_container_image_scan` 用来比对 Alpine 镜像的带签名 Alpine 数据是否已安装。数据由应用每周安装一次。未安装期间，对 Alpine 镜像的回答是“未检查”(`no_map`)，不能理解为“没有发现问题”。未安装 docker 时不适用，也不计入得分。只读取一个本地文件，不向网络发送任何内容，也不运行镜像检查。

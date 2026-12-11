@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -48,7 +48,7 @@ enum PresetScore {
 
         /// いまのアプリの状態。この別プロセスの MCP サーバーでも同じ値になるよう、Pro は共有の保存値から読む。
         static func current(defaults: UserDefaults) -> Inputs {
-            let shared = UserDefaults(suiteName: "com.tetsuharu.RoamSwitch") ?? .standard
+            let shared = AppLanguage.sharedDefaults
             var unmet: Set<PresetPrerequisite> = []
             // アクセシビリティの許可は、ここでは見ない。それを要るのは USB キーボードガードだけで、診断の既存の項目が見ている
             // ため数えない(`foldedIntoExistingItem`)。しかも MCP サーバーは別のプロセスで、アプリの許可を知らない。

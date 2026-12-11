@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -121,6 +121,35 @@ enum ESDropAccounting {
         t["preExecBlock"] = ["esClientExecBlock"]
         return t
     }()
+}
+
+/// How many lines a reader lost in the last while: the losses by time, bounded, so that a rule can ask "was the input incomplete just
+/// now" without keeping every reading. Counts only. Pure: the time is passed in.
+struct ESLossWindow: Equatable {
+    /// Readings older than this are forgotten.
+    static let keepSecs: Double = 600
+    static let maxSamples = 512
+    private(set) var samples: [(at: Double, count: UInt64)] = []
+
+    static func == (a: ESLossWindow, b: ESLossWindow) -> Bool {
+        a.samples.count == b.samples.count && zip(a.samples, b.samples).allSatisfy { $0.at == $1.at && $0.count == $1.count }
+    }
+
+    mutating func record(_ count: UInt64, at now: Double) {
+        guard count > 0 else { return }
+        samples.removeAll { now - $0.at > Self.keepSecs }
+        if let last = samples.last, now - last.at < 1 {
+            samples[samples.count - 1].count &+= count
+        } else {
+            samples.append((now, count))
+            if samples.count > Self.maxSamples { samples.removeFirst(samples.count - Self.maxSamples) }
+        }
+    }
+
+    /// Lines lost within `secs` before `now`.
+    func lost(within secs: Double, now: Double) -> UInt64 {
+        samples.reduce(0) { $0 &+ (now - $1.at <= secs && $1.at <= now ? $1.count : 0) }
+    }
 }
 
 /// One recorder per reader-health source for the whole process. Two recorders over one source would each write their own copy of

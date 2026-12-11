@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -55,7 +55,16 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     /// Anything the app writes and the MCP server also reads or writes (the notification history, the
     /// log-template baseline, the incident-timeline damage mark) uses this too, never `UserDefaults.standard`:
     /// in the MCP process `.standard` is an empty domain of its own.
-    static let sharedDefaults = UserDefaults(suiteName: "com.tetsuharu.RoamSwitch") ?? .standard
+    ///
+    /// A unit-test run is hosted by the app built with another bundle ID (the `Test` configuration: `com.tetsuharu.RoamSwitch.UnitTestHost`),
+    /// so that `UserDefaults.standard` of the test process is not the installed app's domain. This domain follows the host there;
+    /// a literal `com.tetsuharu.RoamSwitch` would be the installed app's real preferences.
+    static let preferencesDomain: String = {
+        let own = "com.tetsuharu.RoamSwitch"
+        guard NSClassFromString("XCTestCase") != nil, let host = Bundle.main.bundleIdentifier, host != own else { return own }
+        return host
+    }()
+    static let sharedDefaults = UserDefaults(suiteName: preferencesDomain) ?? .standard
 
     static var current: AppLanguage {
         get {

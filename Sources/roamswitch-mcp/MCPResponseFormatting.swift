@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -936,7 +936,7 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
 /// `kind` is `teamID` (every program signed with that Team ID), `path` (that program's path) or `destination` (a host name or
 /// IP address with an optional port, for any program, or only for `program` when it is present; periodic traffic only).
 /// `developerName` is the developer's or the application's name found when the entry was added (display only; it is never
-/// used to match; absent when none was found). `addedAt` is ISO 8601 UTC. `value`, `program.value` and `developerName` were
+/// used to match; absent when none was found). `addedAt` is ISO 8601 UTC. `source` is how it was added (absent when unknown). `value`, `program.value` and `developerName` were
 /// written by other parties (a path, a signing certificate) and are untrusted data.
 public struct MCPNoticeExclusionPayload: Codable, Equatable {
     public struct Program: Codable, Equatable {
@@ -948,6 +948,10 @@ public struct MCPNoticeExclusionPayload: Codable, Equatable {
     public var program: Program? = nil
     public var developerName: String? = nil
     public let addedAt: String
+    /// How the entry was added: `notice_company`, `notice_program`, `notice_destination` (the buttons of a periodic-traffic notice),
+    /// `credential_notice` (a button of a browser-credential notice) or `typed` (in the window). Absent for an entry saved by an
+    /// earlier version. A value this version does not know is left out.
+    public var source: String? = nil
 
     static let nameLimit = 80
 
@@ -966,7 +970,8 @@ public struct MCPNoticeExclusionPayload: Codable, Equatable {
             return MCPNoticeExclusionPayload(kind: e.kind.rawValue, value: e.value,
                                              program: e.program.map { Program(kind: $0.kind.rawValue, value: $0.value) },
                                              developerName: name.isEmpty ? nil : name,
-                                             addedAt: iso.string(from: Date(timeIntervalSince1970: TimeInterval(e.addedAt))))
+                                             addedAt: iso.string(from: Date(timeIntervalSince1970: TimeInterval(e.addedAt))),
+                                             source: e.source.flatMap { BeaconExclusionSource.known.contains($0) ? $0 : nil })
         }
         return (entries, false)
     }

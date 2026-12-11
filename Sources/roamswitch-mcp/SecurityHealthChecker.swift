@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -951,6 +951,11 @@ final class SecurityHealthChecker {
                     + (r.riskyPorts.count > 5 ? ", ..." : "")
                 parts.append(locFormat("⚠️ tailnetから届く危険なポートの待ち受けがあります (%@)", named))
                 detail += "\n" + r.riskyPorts.map { "\($0.port)  \($0.process)" }.joined(separator: "\n")
+            }
+            if !r.widePorts.isEmpty {
+                detail += "\n" + r.widePorts.map {
+                    locFormat("TCP %d (%@) は、tailnetのほぼ全体から届きます(送信元 %d 件、見える端末 %d 台)", $0.port, $0.process, $0.sources, $0.peers)
+                }.joined(separator: "\n")
             }
             if !r.tunnels.isEmpty {
                 parts.append(locFormat("⚠️ Tailscaleと外部公開トンネルが同時に動いています (%@)", r.tunnels.joined(separator: ", ")))

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.0 (build 236).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.1 (build 237).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -145,6 +145,20 @@ enum OverlayExposure {
     static let maxEntryHostBits = 6
     static let maxPortSourcesPerFamily = 256
     static let maxFilterRules = 5000
+
+    /// A count of sources is compared with the number of devices this Mac sees only when it sees at least this many
+    /// peers: on a tailnet of two or three devices "2 of 2" is a real choice, not a rule that lets everyone in.
+    static let minPeersToCompare = 5
+    /// The share of the visible peers (in tenths) at which a list of sources is read as "nearly the whole tailnet": a
+    /// rule that names 9 in 10 of the devices it can see restricts nothing in practice.
+    static let nearlyAllTenths = 9
+
+    /// Whether `sources` sources among `peers` visible peers (this Mac not counted) is nearly the whole tailnet.
+    /// `peers` nil (the netmap has no readable `Peers` list): not compared, the limit counts as before.
+    static func isNearlyTheWholeTailnet(sources: Int, peers: Int?) -> Bool {
+        guard let peers, peers >= minPeersToCompare else { return false }
+        return sources * 10 >= peers * nearlyAllTenths
+    }
 
     /// The addresses of a source list when every entry is an address or a prefix of at most 64 addresses; nil when
     /// an entry does not parse or is wider (a range, `*`, `::/0`, a tag, anything unknown), or when one family
@@ -319,6 +333,9 @@ enum OverlayExposure {
     struct ReceivedRules: Equatable {
         var internalForm: [FilterRule]?
         var wireForm: [FilterRule]?
+        /// How many peers the netmap lists (the devices this Mac sees, itself not counted). Only the length of the
+        /// list is read; nothing of a peer is kept. nil when there is no `Peers` list.
+        var peerCount: Int?
 
         /// Who reaches `port`. A form that could not be read is left out; when both are read and they do not
         /// agree for this port, or none could be read, the answer is `.everyone` (today's verdict).
@@ -336,7 +353,7 @@ enum OverlayExposure {
     static func parsePacketFilter(_ data: Data) -> ReceivedRules? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let a = parseInternalForm(root), b = parseWireForm(root)
-        return a == nil && b == nil ? nil : ReceivedRules(internalForm: a, wireForm: b)
+        return a == nil && b == nil ? nil : ReceivedRules(internalForm: a, wireForm: b, peerCount: (root["Peers"] as? [Any])?.count)
     }
 
     /// Who can open a TCP connection to `port` of this device by the rules (OR across rules).
@@ -419,6 +436,9 @@ enum OverlayExposure {
         var riskyPorts: [(port: Int, process: String)]
         /// Risky ports the received rules limit to a few single sources (not in `riskyPorts`).
         var limitedPorts: [(port: Int, process: String, sources: Int)] = []
+        /// Ports of `riskyPorts` whose sources by the received rules are nearly the whole tailnet: the rule names so
+        /// many devices that it limits nothing, so the port stays a finding. `peers` is how many devices this Mac sees.
+        var widePorts: [(port: Int, process: String, sources: Int, peers: Int)] = []
         /// Risky ports no received rule lets anyone reach (not in `riskyPorts`).
         var unreachablePorts: [(port: Int, process: String)] = []
         /// `ngrok` / `cloudflared` found running next to Tailscale.
@@ -429,6 +449,7 @@ enum OverlayExposure {
                 && a.prefs == b.prefs && a.tunnels == b.tunnels
                 && a.riskyPorts.map { "\($0.port) \($0.process)" } == b.riskyPorts.map { "\($0.port) \($0.process)" }
                 && a.limitedPorts.map { "\($0.port) \($0.process) \($0.sources)" } == b.limitedPorts.map { "\($0.port) \($0.process) \($0.sources)" }
+                && a.widePorts.map { "\($0.port) \($0.process) \($0.sources) \($0.peers)" } == b.widePorts.map { "\($0.port) \($0.process) \($0.sources) \($0.peers)" }
                 && a.unreachablePorts.map { "\($0.port) \($0.process)" } == b.unreachablePorts.map { "\($0.port) \($0.process)" }
         }
     }
@@ -449,11 +470,15 @@ enum OverlayExposure {
             let reachable = prefs.shieldsUp ? [] : tailnetRiskyListeners(listeners ?? [])
             var risky: [ListeningPortInfo] = []
             var limited: [(port: Int, process: String, sources: Int)] = []
+            var wide: [(port: Int, process: String, sources: Int, peers: Int)] = []
             var unreachable: [(port: Int, process: String)] = []
             for l in reachable {
                 // Without readable rules every port stays as it was.
                 switch packetFilter?.reach(port: l.port) ?? .everyone {
                 case .everyone: risky.append(l)
+                case .limited(let n) where isNearlyTheWholeTailnet(sources: n, peers: packetFilter?.peerCount):
+                    risky.append(l)
+                    wide.append((l.port, l.processName, n, packetFilter?.peerCount ?? 0))
                 case .limited(let n): limited.append((l.port, l.processName, n))
                 case .unreachable: unreachable.append((l.port, l.processName))
                 }
@@ -471,7 +496,7 @@ enum OverlayExposure {
             }
             return Outcome(isApplicable: true, isPassed: !failed, inconclusiveReason: reason, prefs: prefs,
                            riskyPorts: risky.map { ($0.port, $0.processName) },
-                           limitedPorts: limited, unreachablePorts: unreachable, tunnels: tunnels)
+                           limitedPorts: limited, widePorts: wide, unreachablePorts: unreachable, tunnels: tunnels)
         }
     }
 
