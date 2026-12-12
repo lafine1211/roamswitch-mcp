@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.2 (build 238).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -289,12 +289,34 @@ extension ListeningPortMonitor {
     /// those come from the helper instead. Empty means "libproc gave nothing"
     /// (the caller falls back to `lsof`), not necessarily "no listeners".
     func scanListeningPortsFast() -> [ListeningPortInfo] {
-        libprocSockets(udp: false)
+        Self.recentScan(udp: false) { libprocSockets(udp: false) }
     }
 
     /// Bound, unconnected UDP sockets, same source and same trade-off.
     func scanUDPListenersFast() -> [ListeningPortInfo] {
-        libprocSockets(udp: true)
+        Self.recentScan(udp: true) { libprocSockets(udp: true) }
+    }
+
+    /// Several guards ask for this scan at about the same moment (one pass of the reverse-shell scan asks three times, the
+    /// port guard, the timeline and the other scans ask on their own timers), and each walks every process and descriptor
+    /// (a `sample` of the app showed the walk near the top). A result this young is handed to the next asker; it is short
+    /// enough that a listener opened a moment ago is still seen by the scan that follows.
+    private static let recentScanLock = NSLock()
+    private static var recentScans: [Bool: (at: TimeInterval, result: [ListeningPortInfo])] = [:]
+    private static let recentScanLifetime: TimeInterval = 0.3
+
+    private static func recentScan(udp: Bool, _ scan: () -> [ListeningPortInfo]) -> [ListeningPortInfo] {
+        recentScanLock.lock()
+        if let hit = recentScans[udp], ProcessInfo.processInfo.systemUptime - hit.at < recentScanLifetime {
+            recentScanLock.unlock()
+            return hit.result
+        }
+        recentScanLock.unlock()
+        let result = scan()
+        recentScanLock.lock()
+        recentScans[udp] = (ProcessInfo.processInfo.systemUptime, result)
+        recentScanLock.unlock()
+        return result
     }
 
     private func libprocSockets(udp: Bool) -> [ListeningPortInfo] {

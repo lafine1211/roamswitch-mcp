@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.2 (build 238).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -167,8 +167,23 @@ public enum SecretLeakScanning {
         (CryptoSecretDetection.extendedKeyCandidatePattern, .cryptoExtendedKey),
     ]
 
+    /// The compiled expressions, by pattern. `redact` and `auditText` compiled about twenty expressions on every call (a
+    /// `sample` of the app showed the ICU compiler under the log stream); the patterns are fixed, so each is compiled once.
+    /// `NSRegularExpression` is safe to use from several threads; the lock only guards the table.
+    private static let regexCacheLock = NSLock()
+    private static var regexCache: [String: NSRegularExpression] = [:]
+
+    private static func cachedRegex(_ pattern: String) -> NSRegularExpression? {
+        regexCacheLock.lock()
+        defer { regexCacheLock.unlock() }
+        if let cached = regexCache[pattern] { return cached }
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        regexCache[pattern] = regex
+        return regex
+    }
+
     private static func lineContainsVerifiedCryptoKey(_ line: String, pattern: String, expecting type: DetectedSecretType) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        guard let regex = cachedRegex(pattern) else { return false }
         let range = NSRange(line.startIndex..<line.endIndex, in: line)
         var found = false
         regex.enumerateMatches(in: line, options: [], range: range) { match, _, stop in
@@ -184,7 +199,7 @@ public enum SecretLeakScanning {
     }
 
     private static func matchesRegex(pattern: String, in text: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        guard let regex = cachedRegex(pattern) else { return false }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.firstMatch(in: text, options: [], range: range) != nil
     }
@@ -197,7 +212,7 @@ public enum SecretLeakScanning {
         for (idx, line) in lines.enumerated() {
             let lineRange = NSRange(line.startIndex..<line.endIndex, in: line)
             for (pattern, type) in patterns {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                guard let regex = cachedRegex(pattern) else { continue }
                 regex.enumerateMatches(in: line, options: [], range: lineRange) { match, _, _ in
                     guard let match, let matchRange = Range(match.range, in: line) else { return }
                     let matched = String(line[matchRange])
@@ -228,7 +243,7 @@ public enum SecretLeakScanning {
             // then a real Base58Check + version-byte verification before
             // ever reporting a finding (see `CryptoSecretDetection`'s docs).
             for (pattern, type) in cryptoKeyPatterns {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                guard let regex = cachedRegex(pattern) else { continue }
                 regex.enumerateMatches(in: line, options: [], range: lineRange) { match, _, _ in
                     guard let match, let matchRange = Range(match.range, in: line) else { return }
                     let candidate = String(line[matchRange])
@@ -328,7 +343,7 @@ public enum SecretLeakScanning {
     public static func redact(_ text: String) -> String {
         var result = text
         for (pattern, _) in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            guard let regex = cachedRegex(pattern) else { continue }
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             let matches = regex.matches(in: result, options: [], range: range)
             // Replace back-to-front so earlier matches' ranges stay valid
@@ -340,7 +355,7 @@ public enum SecretLeakScanning {
             }
         }
         for (pattern, type) in cryptoKeyPatterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            guard let regex = cachedRegex(pattern) else { continue }
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             let matches = regex.matches(in: result, options: [], range: range)
             let wantKind: CryptoSecretDetection.CryptoKeyKind = type == .cryptoBitcoinWIF ? .wif : .extendedPrivateKey
@@ -370,7 +385,7 @@ public enum SecretLeakScanning {
     }
 
     private static func redactMnemonics(inLine line: String) -> String {
-        guard let wordRegex = try? NSRegularExpression(pattern: "[A-Za-z]+") else { return line }
+        guard let wordRegex = cachedRegex("[A-Za-z]+") else { return line }
         let range = NSRange(line.startIndex..<line.endIndex, in: line)
         let nsMatches = wordRegex.matches(in: line, options: [], range: range)
         guard !nsMatches.isEmpty else { return line }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.2 (build 238).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -774,13 +774,21 @@ final class SecurityLogAuditor {
         for formatter in timestampFormatters {
             if let date = formatter.date(from: text) { return date }
         }
-        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]] {
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = options
+        for iso in isoFormatters {
             if let date = iso.date(from: text) { return date }
         }
         return nil
     }
+
+    /// Made once: `parseLogTimestamp` runs for every line of the log stream, and creating a formatter each time showed in a `sample`.
+    private static let isoFormatters: [ISO8601DateFormatter] = {
+        let optionSets: [ISO8601DateFormatter.Options] = [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]]
+        return optionSets.map { options in
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = options
+            return iso
+        }
+    }()
 
     /// Fixed locale and a numeric zone: the user's language and calendar do not change what the log wrote.
     private static let timestampFormatters: [DateFormatter] = ["yyyy-MM-dd HH:mm:ss.SSSSSSZ", "yyyy-MM-dd HH:mm:ssZ"].map { format in
