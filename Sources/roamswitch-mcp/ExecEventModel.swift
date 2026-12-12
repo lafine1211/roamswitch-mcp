@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.4 (build 240).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -772,22 +772,65 @@ public enum ESLoggerParser {
         return nil
     }
 
+    /// The two formatters are built once: making a formatter for every event was the main cost of the exec parse worker.
+    private static let isoWithFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoWithoutFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    /// `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, the form the logger writes: read from the bytes without a formatter. The fraction is cut
+    /// to milliseconds as below. Anything else, or a date that does not exist, is nil here and goes to the formatters.
+    static func parseUTCTimeFast(_ s: String) -> Double? {
+        var s = s
+        return s.withUTF8 { b -> Double? in
+            let n = b.count
+            guard n >= 20, b[n - 1] == 0x5A, b[4] == 0x2D, b[7] == 0x2D, b[10] == 0x54, b[13] == 0x3A, b[16] == 0x3A else { return nil }
+            func d(_ i: Int) -> Int? { let c = Int(b[i]) - 48; return (0...9).contains(c) ? c : nil }
+            func two(_ i: Int) -> Int? { guard let a = d(i), let c = d(i + 1) else { return nil }; return a * 10 + c }
+            guard let y1 = two(0), let y2 = two(2), let mo = two(5), let da = two(8), let hh = two(11), let mi = two(14), let ss = two(17) else { return nil }
+            let year = y1 * 100 + y2
+            guard (1...12).contains(mo), hh < 24, mi < 60, ss < 60 else { return nil }
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            let monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            guard da >= 1, da <= monthDays[mo - 1] else { return nil }
+            var ms = 0
+            if n > 20 {
+                guard b[19] == 0x2E, n >= 22 else { return nil }
+                var scale = 100
+                for i in 20..<(n - 1) {
+                    guard let digit = d(i) else { return nil }
+                    if scale > 0 { ms += digit * scale; scale /= 10 }
+                }
+            } else if b[19] != 0x5A { return nil }
+            // Days from 1970-01-01 (proleptic Gregorian).
+            let yy = mo <= 2 ? year - 1 : year
+            let era = (yy >= 0 ? yy : yy - 399) / 400
+            let yoe = yy - era * 400
+            let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + da - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = era * 146097 + doe - 719468
+            return Double(days * 86400 + hh * 3600 + mi * 60 + ss) + Double(ms) / 1000.0
+        }
+    }
+
     /// ISO-8601 with 0-9 fractional digits; unparsable -> nil (caller uses "now").
     static func parseTime(_ v: Any?) -> Double? {
         guard let s = v as? String, !s.isEmpty else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d.timeIntervalSince1970 }
-        f.formatOptions = [.withInternetDateTime]
-        if let d = f.date(from: s) { return d.timeIntervalSince1970 }
-        // More than 3 fractional digits are rejected by ISO8601DateFormatter: trim to ms.
+        if let t = parseUTCTimeFast(s) { return t }
+        // More than 3 fractional digits are rejected by ISO8601DateFormatter: trim to ms first (the usual form of a record's time).
+        var text = s
         if let dot = s.firstIndex(of: "."), let z = s[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) {
             let frac = s[s.index(after: dot)..<z]
-            let ms = String(frac.prefix(3))
-            let trimmed = String(s[..<dot]) + "." + ms + String(s[z...])
-            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            return f.date(from: trimmed)?.timeIntervalSince1970
+            if frac.count > 3 { text = String(s[..<dot]) + "." + String(frac.prefix(3)) + String(s[z...]) }
         }
+        if let d = isoWithFraction.date(from: text) { return d.timeIntervalSince1970 }
+        if let d = isoWithoutFraction.date(from: s) { return d.timeIntervalSince1970 }
         return nil
     }
 }

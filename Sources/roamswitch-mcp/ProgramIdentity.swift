@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.4 (build 240).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -79,17 +79,31 @@ private func rs_csops(_ pid: pid_t, _ ops: UInt32, _ useraddr: UnsafeMutableRawP
 public enum InstalledProgram {
     /// The real path is a regular file root owns that no one else can write, and every folder above it is root's and not writable
     /// by others (so the file cannot be replaced by one of the person's own).
-    static func isRootOwned(_ realPath: String) -> Bool {
+    static func isRootOwned(_ realPath: String) -> Bool { isRootOwned(realPath, groupWritableFolder: nil) }
+
+    /// `groupWritableFolder` is a folder that root owns and the administrators' group may write (`/Applications`), where the walk
+    /// up ends: what lies below it is root's all the way (a person's account cannot make a file root owns), and the folder is not
+    /// writable by everyone.
+    static func isRootOwned(_ realPath: String, groupWritableFolder: String?) -> Bool {
         guard realPath.hasPrefix("/"), !realPath.split(separator: "/").contains("..") else { return false }
         var st = stat()
         guard lstat(realPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == 0, st.st_mode & 0o022 == 0 else { return false }
         var dir = (realPath as NSString).deletingLastPathComponent
         while true {
             var ds = stat()
-            guard lstat(dir, &ds) == 0, (ds.st_mode & S_IFMT) == S_IFDIR, ds.st_uid == 0, ds.st_mode & 0o022 == 0 else { return false }
+            guard lstat(dir, &ds) == 0, (ds.st_mode & S_IFMT) == S_IFDIR, ds.st_uid == 0 else { return false }
+            if dir == groupWritableFolder { return ds.st_mode & 0o002 == 0 }
+            guard ds.st_mode & 0o022 == 0 else { return false }
             if dir == "/" { return true }
             dir = (dir as NSString).deletingLastPathComponent
         }
+    }
+
+    /// A program file under `/Applications` that root owns, in an application root owns (Xcode's tools, Apple's own apps): judged
+    /// where the path ends up. `/Applications` itself is the administrators' (group writable), so `isRootOwned` never passes it.
+    public static func rootOwnedBelowApplications(_ path: String) -> Bool {
+        guard let real = realPath(path), real.hasPrefix("/Applications/") else { return false }
+        return isRootOwned(real, groupWritableFolder: "/Applications")
     }
 
     static let cellarPrefixes = ["/opt/homebrew/Cellar/", "/usr/local/Cellar/"]

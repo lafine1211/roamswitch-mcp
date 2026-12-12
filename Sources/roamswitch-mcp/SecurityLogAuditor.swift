@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.4 (build 240).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -389,7 +389,12 @@ final class SecurityLogAuditor {
     static let maxLogOutputBytes = 64 * 1024 * 1024
 
     /// Predicate targeting critical security subsystems and processes. The first part reads every line of the processes it
-    /// names (the subsystems of macOS 26.6.2, checked in a VM: `com.apple.syspolicy.exec` for Gatekeeper's decisions,
+    /// names. Gatekeeper's subsystem (`com.apple.syspolicy.exec`) is read only for the two lines the classification uses (a
+    /// refusal, `GK eval - was allowed: 0`, and XProtect's verdict, `GK Xprotect results:`): the rest are its allowed decisions,
+    /// one for every program that starts, which a machine that builds or tests software writes by the hundred thousand
+    /// (measured 2026-12-12: 180 MB in an hour, against 0.3 MB for all the other clauses together), past the byte cap, so that
+    /// the lines that matter were dropped with them (`outputTruncated`). The subsystems of macOS 26.6.2, checked in a VM:
+    /// `com.apple.syspolicy.exec` for Gatekeeper's decisions,
     /// `com.apple.XProtectFramework.Plugin` for the Remediator's plug-ins; the names an earlier macOS used are kept, and
     /// read nothing where they do not exist); the rest
     /// (`LogAuditKind.predicateClauses(stage: .main)`) reads a line of authd, opendirectoryd, tccd and ReportCrash only when
@@ -401,7 +406,7 @@ final class SecurityLogAuditor {
     process == "sshd" OR \
     process == "sshd-session" OR \
     process == "loginwindow" OR \
-    subsystem == "com.apple.syspolicy.exec" OR \
+    (subsystem == "com.apple.syspolicy.exec" AND (eventMessage CONTAINS[c] "GK eval - was allowed: 0" OR eventMessage CONTAINS "GK Xprotect results:")) OR \
     subsystem == "com.apple.security.syspolicy" OR \
     subsystem == "com.apple.XProtectFramework.Plugin" OR \
     subsystem == "com.apple.XProtectFramework.PluginService"

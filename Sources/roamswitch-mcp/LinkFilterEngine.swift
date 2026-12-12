@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.3 (build 239).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.4 (build 240).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -783,8 +783,25 @@ public final class LinkFilterEngine {
 
     /// 政府・自治体・大学・学校など、その種類の組織しか登録できない末尾(Linux の RESTRICTED_SUFFIXES と同じ範囲)。
     /// この下の名前にブランドの綴りがあっても、似せた名前ではなく、場所や学校の名前である。
+    /// 各国のレジストリの規則を読み(2026-12-11)、その種類の組織以外は登録できないと確認できた末尾だけを入れる。
+    /// 誰でも登録できる末尾(edu.pl、edu.lk、edu.pt、edu.bd、edu.vn など)と、規則を読めなかった末尾(edu.cn、gov.ir など)は、
+    /// わざと入れていない。
     static let restrictedSuffixes: [String] = [
+        // 日本・米国・英国
         ".lg.jp", ".ac.jp", ".go.jp", ".ed.jp", ".gov", ".edu", ".mil", ".gov.uk", ".ac.uk",
+        // 中国・ブラジル・インド・インドネシア・韓国・豪州
+        ".gov.cn", ".gov.br", ".edu.br", ".mil.br", ".gov.in", ".ac.in", ".edu.in", ".mil.in", ".ac.id", ".sch.id",
+        ".ac.kr", ".go.kr", ".mil.kr", ".edu.au",
+        // コロンビア・メキシコ・マレーシア・バングラデシュ・フィリピン・ナイジェリア・パキスタン・トルコ
+        ".gov.co", ".edu.co", ".mil.co", ".gob.mx", ".edu.mx", ".gov.my", ".edu.my", ".mil.my", ".gov.bd", ".mil.bd",
+        ".edu.ph", ".gov.ng", ".mil.ng", ".edu.pk", ".gov.pk", ".gov.tr", ".edu.tr", ".k12.tr",
+        // タイ・シンガポール・フランス・サウジアラビア・香港・UAE・イタリア・エクアドル
+        ".go.th", ".gov.sg", ".edu.sg", ".gouv.fr", ".gov.sa", ".edu.sa", ".sch.sa", ".gov.hk", ".edu.hk", ".gov.ae",
+        ".ac.ae", ".sch.ae", ".gov.it", ".edu.it", ".gob.ec", ".mil.ec", ".edu.ec", ".k12.ec",
+        // スペイン・南アフリカ・ギリシャ・オーストリア・イスラエル・ベネズエラ・スリランカ・ケニア・タンザニア・ラトビア・キプロス
+        ".gob.es", ".edu.es", ".gov.za", ".ac.za", ".edu.za", ".gov.gr", ".gv.at", ".ac.at", ".gov.il", ".ac.il",
+        ".k12.il", ".gob.ve", ".edu.ve", ".mil.ve", ".gov.lk", ".ac.lk", ".sch.lk", ".go.ke", ".ac.ke", ".go.tz",
+        ".ac.tz", ".gov.lv", ".edu.lv", ".gov.cy", ".ac.cy",
     ]
 
     /// `host`(小文字)が、ブランド自身のドメイン、またはその下の名前か。利用者が名前を決める場所は含めない。
