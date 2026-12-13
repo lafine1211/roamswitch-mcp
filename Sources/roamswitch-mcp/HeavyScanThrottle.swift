@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.9 (build 245).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.10 (build 246).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -15,7 +15,7 @@ import Foundation
 enum HeavyScanThrottle {
     struct Config: Equatable {
         /// 1 つの走査が使ってよい CPU の割合(1 コア = 1.0)。
-        var targetFraction: Double = 0.3
+        var targetFraction: Double = 0.15
         /// 借りを数え直す間隔(秒)。休みなく待たされた時間が貯まって、あとで一気に使われないようにする。
         var windowSeconds: Double = 1.0
         /// 1 回の休みの上限(秒)。
