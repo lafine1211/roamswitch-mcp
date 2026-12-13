@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.8 (build 244).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.9 (build 245).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -85,6 +85,7 @@ enum SafeScanFS {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return [] }
         var out: [Entry] = []
         for name in names.sorted() {
+            HeavyScanThrottle.yieldIfNeeded()
             guard let entry = classify((dir as NSString).appendingPathComponent(name), root: root) else { continue }
             out.append(Entry(name: name, path: entry.path, kind: entry.kind, size: entry.size))
         }
@@ -94,6 +95,8 @@ enum SafeScanFS {
     /// Reads a regular file without following a final-component symlink, with a
     /// hard byte cap (nil when it is not a regular file or exceeds `maxBytes`).
     static func readRegularFile(atPath path: String, maxBytes: Int = maxFileBytes) -> Data? {
+        // 前のファイルの解析で使った CPU 分を、ここで休む(周期・起動時の走査の中だけ)。
+        HeavyScanThrottle.yieldIfNeeded()
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)

@@ -126,6 +126,7 @@ All files live in `Sources/roamswitch-mcp/`.
 | `ExecProcessTree.swift` | `Shared/ExecProcessTree.swift` (from `Shared/`) |
 | `ExecReadAPI.swift` | `Shared/ExecReadAPI.swift` (from `Shared/`) |
 | `SafeScanFS.swift` | `Shared/SafeScanFS.swift` (from `Shared/`) |
+| `HeavyScanThrottle.swift` | `Shared/HeavyScanThrottle.swift` (from `Shared/`) |
 | `ExecCommandMasker.swift` | `Shared/ExecCommandMasker.swift` (from `Shared/`) |
 | `LinkFilterEngine.swift` | `Shared/LinkFilterEngine.swift` (from `Shared/`) |
 | `SSHGuardCore.swift` | `Shared/SSHGuardCore.swift` (from `Shared/`) |

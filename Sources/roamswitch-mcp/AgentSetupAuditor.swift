@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.8 (build 244).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.9 (build 245).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -256,6 +256,7 @@ enum AgentSetupAuditor {
         var truncated = false
 
         func read(_ path: String, inSkill: Bool, role: FileInput.Role = .instruction, inProject: Bool = false) {
+            HeavyScanThrottle.yieldIfNeeded()
             if inputs.count >= maxFiles {
                 // The limit was reached: count what is left out, so the result can say it stopped short. A path that
                 // does not exist (most candidates are well-known names) and one seen before are not left out.
@@ -289,6 +290,7 @@ enum AgentSetupAuditor {
             var out: [String] = []
             var stopped = false
             for case let rel as String in enumerator {
+                HeavyScanThrottle.yieldIfNeeded()
                 if rel.split(separator: "/").count > maxDepth { enumerator.skipDescendants(); continue }
                 if rel.split(separator: "/").contains(where: { $0 == ".git" || $0 == "node_modules" }) { enumerator.skipDescendants(); continue }
                 var isDir: ObjCBool = false
@@ -309,7 +311,8 @@ enum AgentSetupAuditor {
         /// are looked into too; only `.git` and `node_modules` are skipped. Sorted.
         func skillDirs(under root: String) -> [String] {
             func children(_ dir: String) -> [String] {
-                ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { $0 != ".git" && $0 != "node_modules" }.sorted()
+                HeavyScanThrottle.yieldIfNeeded()
+                return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { $0 != ".git" && $0 != "node_modules" }.sorted()
             }
             func isDirectory(_ path: String) -> Bool {
                 var d: ObjCBool = false
@@ -503,6 +506,7 @@ enum AgentSetupAuditor {
     static func audit(files: [FileInput], openClawConfig: FileInput?, openClawDirectories: [(String, UInt16)] = []) -> Result {
         var result = Result()
         for file in files {
+            HeavyScanThrottle.yieldIfNeeded()
             result.scannedFiles.append(file.path)
             switch file.role {
             case .instruction, .memory:
