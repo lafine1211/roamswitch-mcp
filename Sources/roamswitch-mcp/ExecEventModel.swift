@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.5 (build 241).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.6 (build 242).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -659,9 +659,10 @@ public enum ESLoggerParser {
               let event = root["event"] as? [String: Any] else { return .malformed }
         let process = root["process"] as? [String: Any] ?? [:]
         let time = parseTime(root["time"]) ?? Date().timeIntervalSince1970
-        let acting = info(process)
 
         if let exec = event["exec"] as? [String: Any] {
+            // An exec reads only the acting process's ids and image from `process`, not its signature fields.
+            let acting = info(process, signature: false)
             guard let target = exec["target"] as? [String: Any] else { return .malformed }
             let t = info(target)
             guard let path = t.path else { return .malformed }
@@ -681,6 +682,7 @@ public enum ESLoggerParser {
             ))
         }
         if let fork = event["fork"] as? [String: Any] {
+            let acting = info(process)
             guard let child = fork["child"] as? [String: Any] else { return .malformed }
             let c = info(child)
             guard let pid = c.pid, let path = c.path ?? acting.path else { return .malformed }
@@ -692,6 +694,7 @@ public enum ESLoggerParser {
             ))
         }
         if let exit = event["exit"] as? [String: Any] {
+            let acting = info(process)
             guard let pid = acting.pid, let path = acting.path else { return .malformed }
             let stat = int(exit["stat"]).map { Int32(truncatingIfNeeded: $0) }
             return .record(ExecEventRecord(
@@ -717,7 +720,7 @@ public enum ESLoggerParser {
         var csFlags: UInt32?
     }
 
-    static func info(_ p: [String: Any]) -> ProcInfo {
+    static func info(_ p: [String: Any], signature: Bool = true) -> ProcInfo {
         var r = ProcInfo()
         if let tok = p["audit_token"] as? [String: Any] {
             r.pid = int(tok["pid"]).flatMap { Int32(exactly: $0) }
@@ -725,6 +728,7 @@ public enum ESLoggerParser {
         }
         r.ppid = int(p["ppid"]).flatMap { Int32(exactly: $0) }
         if let exe = p["executable"] as? [String: Any] { r.path = str(exe["path"], max: maxPathChars) }
+        guard signature else { return r }
         r.signingID = str(p["signing_id"], max: 256)
         r.teamID = str(p["team_id"], max: 32)
         r.cdhash = str(p["cdhash"], max: 64)
@@ -745,6 +749,8 @@ public enum ESLoggerParser {
     static func str(_ v: Any?, max: Int, allowEmpty: Bool = false) -> String? {
         guard let s = v as? String else { return nil }
         if s.isEmpty && !allowEmpty { return nil }
+        // At most `max` bytes means at most `max` characters: nothing to cut, and no need to count characters.
+        if s.utf8.count <= max { return s }
         return s.count > max ? String(s.prefix(max)) : s
     }
 
@@ -762,6 +768,7 @@ public enum ESLoggerParser {
             guard let s = entry as? String, s.hasPrefix(prefix) else { continue }
             let value = String(s.dropFirst(prefix.count))
             guard !value.isEmpty else { return nil }
+            if value.utf8.count <= maxPathChars { return value }
             return value.count > maxPathChars ? String(value.prefix(maxPathChars)) : value
         }
         return nil
