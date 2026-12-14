@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -56,7 +56,7 @@ final class FolderTreeIndex: @unchecked Sendable {
     }
 
     /// ファイルの「変わっていない」の判定に使う印。内容を読まずに、読み直すかどうかを決める。
-    struct Stamp: Equatable {
+    struct Stamp: Equatable, Codable {
         var inode: UInt64
         var size: Int64
         var mtimeSec: Int64, mtimeNsec: Int64
@@ -172,6 +172,9 @@ final class FolderTreeIndex: @unchecked Sendable {
             invalidate()
             return body()
         }
+        // 前回までの検査結果の覚えを、最初の走査の前に 1 回だけ読む。走査の終わりに、変わっていれば 1 回だけ書く。
+        ScanResultStore.shared.loadOnce()
+        defer { ScanResultStore.shared.saveIfNeeded() }
         let prepared = prepare(folders: folders)
         let dict = Thread.current.threadDictionary
         let previous = dict[Self.scopeKey]
@@ -187,23 +190,37 @@ final class FolderTreeIndex: @unchecked Sendable {
     }
 }
 
+/// ディスクに残す 1 件。印と、保存した時刻(古い結果を信じ続けないための印)と、検査結果の要約。
+struct PersistedSlot<Value: Codable>: Codable {
+    var stamp: FolderTreeIndex.Stamp
+    var savedAt: Double
+    var value: Value
+}
+
 /// ファイルごとの検査結果の覚え。印(`FolderTreeIndex.Stamp`)が前回と同じなら、内容を読み直さず前回の結果を返す。
-/// 使うのは、周期・起動時の走査の中だけ(`FolderTreeIndex.isSharedScopeActive`)。プロセスのメモリだけで、保存しない。
+/// 使うのは、周期・起動時の走査の中だけ(`FolderTreeIndex.isSharedScopeActive`)。
+/// `Value` が `Codable` のものは、`ScanResultStore` を通してディスクにも残せる(再起動後の最初の走査でも読み直しを省く)。
 final class FileResultCache<Value>: @unchecked Sendable {
-    private struct Slot { var stamp: FolderTreeIndex.Stamp; var value: Value }
+    private struct Slot { var stamp: FolderTreeIndex.Stamp; var value: Value; var savedAt: Date }
     private let lock = NSLock()
     private var slots: [String: Slot] = [:]
     private let capacity: Int
+    private var dirty = false
+    /// ディスクに残してよい値か(例: 機密になりうる文字列を含む値は残さない)。
+    private let persistable: (Value) -> Bool
     nonisolated(unsafe) private(set) var hits = 0
     nonisolated(unsafe) private(set) var misses = 0
 
-    init(capacity: Int = 50_000) { self.capacity = capacity }
+    init(capacity: Int = 50_000, persistable: @escaping (Value) -> Bool = { _ in true }) {
+        self.capacity = capacity
+        self.persistable = persistable
+    }
 
-    /// 走査の範囲の外では `compute` をそのまま呼ぶ。範囲の中では、印が同じなら前回の結果を返す。
+    /// 走査の範囲の外では `compute` をそのまま呼ぶ。範囲の中では、印が同じで、保存から `ScanResultStore.maxEntryAge` 以内なら前回の結果を返す。
     func value(forPath path: String, now: Date = Date(), compute: () -> Value?) -> Value? {
         guard FolderTreeIndex.isSharedScopeActive, let stamp = FolderTreeIndex.stamp(ofPath: path) else { return compute() }
         lock.lock()
-        if let slot = slots[path], FolderTreeIndex.isUnchanged(slot.stamp, stamp) {
+        if let slot = slots[path], FolderTreeIndex.isUnchanged(slot.stamp, stamp), ScanResultStore.isFresh(slot.savedAt, now: now) {
             hits += 1
             lock.unlock()
             return slot.value
@@ -215,11 +232,197 @@ final class FileResultCache<Value>: @unchecked Sendable {
         if FolderTreeIndex.isCacheable(stamp, now: now) {
             lock.lock()
             if slots.count >= capacity { slots.removeAll() }
-            slots[path] = Slot(stamp: stamp, value: value)
+            slots[path] = Slot(stamp: stamp, value: value, savedAt: now)
+            dirty = true
             lock.unlock()
         }
         return value
     }
 
-    func removeAll() { lock.lock(); slots.removeAll(); lock.unlock() }
+    func removeAll() { lock.lock(); slots.removeAll(); dirty = false; lock.unlock() }
+
+    /// 試験用。覚えている件数。
+    var count: Int { lock.lock(); defer { lock.unlock() }; return slots.count }
+
+    var isDirty: Bool { lock.lock(); defer { lock.unlock() }; return dirty }
+}
+
+extension FileResultCache where Value: Codable {
+    /// ディスクに残す分。今も覚えてよい印(直近に変わったもの、未来の更新時刻は除く)で、残してよい値だけ。
+    func exportSlots(now: Date = Date(), clearDirty: Bool = true) -> [String: PersistedSlot<Value>] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [String: PersistedSlot<Value>] = [:]
+        for (path, slot) in slots where FolderTreeIndex.isCacheable(slot.stamp, now: now)
+            && ScanResultStore.isFresh(slot.savedAt, now: now) && persistable(slot.value) {
+            out[path] = PersistedSlot(stamp: slot.stamp, savedAt: slot.savedAt.timeIntervalSince1970, value: slot.value)
+        }
+        if clearDirty { dirty = false }
+        return out
+    }
+
+    /// ディスクから戻す。古いもの、未来の保存時刻のもの、残してはならない値は入れない。今ある覚えは上書きしない。
+    func restore(_ saved: [String: PersistedSlot<Value>], now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        for (path, item) in saved where slots[path] == nil && slots.count < capacity {
+            let at = Date(timeIntervalSince1970: item.savedAt)
+            guard ScanResultStore.isFresh(at, now: now), persistable(item.value) else { continue }
+            slots[path] = Slot(stamp: item.stamp, value: item.value, savedAt: at)
+        }
+    }
+}
+
+/// 検査結果の覚えを、再起動をまたいで残す。残すのは検査結果の要約だけで、ファイルの中身や scripts の文字列は書かない。
+/// 古い結果を信じて検知を見逃さないための条件:
+/// - アプリのビルド番号が保存時と違えば、全部捨てる(解析のコードが変わるため)。
+/// - 各件は、今の印が保存した印と全部同じときだけ使う(`FileResultCache.value`)。
+/// - 保存から `maxEntryAge` を過ぎた件は、使わず、読み直す。
+/// - 壊れている、形が違う、大きすぎるファイルは、黙って捨てて空から始める。
+final class ScanResultStore: @unchecked Sendable {
+    static let shared = ScanResultStore()
+
+    /// 保存した結果を使ってよい時間(秒)。試験で変える。
+    nonisolated(unsafe) static var maxEntryAge: TimeInterval = 24 * 3600
+    /// ファイル全体の大きさの上限。超えたら古い順に捨てる。
+    nonisolated(unsafe) static var maxFileBytes = 8 * 1024 * 1024
+    static let formatVersion = 1
+    /// 書き込みの最小の間隔(秒)。終了時は間隔を問わない。
+    nonisolated(unsafe) static var minWriteInterval: TimeInterval = 30
+
+    static func isFresh(_ savedAt: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(savedAt)
+        return age >= 0 && age < maxEntryAge
+    }
+
+    struct Payload: Codable {
+        var version = ScanResultStore.formatVersion
+        var build: String
+        var lockfiles: [String: PersistedSlot<[PackageCveScanLanguages.WatchedDependency]>] = [:]
+        var declaredNames: [String: PersistedSlot<Set<String>>] = [:]
+        var manifests: [String: PersistedSlot<PackageCveScriptScan.PersistedManifest>] = [:]
+        var nativeProbes: [String: PackageCveScriptScan.NativeProbe] = [:]
+
+        var entryCount: Int { lockfiles.count + declaredNames.count + manifests.count + nativeProbes.count }
+    }
+
+    // MARK: 純粋な部分
+
+    /// 書き出す。大きさの上限を超えるときは、保存時刻の古い順に、上限に収まるまで捨てる。
+    static func encode(_ payload: Payload, maxBytes: Int = maxFileBytes) -> Data? {
+        var payload = payload
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        while true {
+            guard let data = try? encoder.encode(payload) else { return nil }
+            if data.count <= maxBytes { return data }
+            if payload.entryCount == 0 { return nil }
+            payload = dropOldest(payload, fraction: 0.2)
+        }
+    }
+
+    private enum Section { case lock, names, manifest, native }
+
+    private static func dropOldest(_ payload: Payload, fraction: Double) -> Payload {
+        var times: [(Double, Section, String)] = []
+        for (k, v) in payload.lockfiles { times.append((v.savedAt, .lock, k)) }
+        for (k, v) in payload.declaredNames { times.append((v.savedAt, .names, k)) }
+        for (k, v) in payload.manifests { times.append((v.savedAt, .manifest, k)) }
+        for (k, v) in payload.nativeProbes { times.append((v.savedAt, .native, k)) }
+        times.sort { $0.0 < $1.0 }
+        var out = payload
+        for (_, section, key) in times.prefix(max(1, Int(Double(times.count) * fraction))) {
+            switch section {
+            case .lock: out.lockfiles[key] = nil
+            case .names: out.declaredNames[key] = nil
+            case .manifest: out.manifests[key] = nil
+            case .native: out.nativeProbes[key] = nil
+            }
+        }
+        return out
+    }
+
+    /// 読み込む。形が違う、壊れている、版・ビルド番号が違う、大きすぎるときは nil(空から始める)。
+    static func decode(_ data: Data, build: String, maxBytes: Int = maxFileBytes) -> Payload? {
+        guard data.count <= maxBytes + 1024 * 1024,
+              let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.version == formatVersion, payload.build == build, !build.isEmpty else { return nil }
+        return payload
+    }
+
+    // MARK: 状態
+
+    private let lock = NSLock()
+    private var loaded = false
+    private var lastWrite = Date.distantPast
+    /// nil なら何もしない(試験の既定)。
+    var url: URL?
+    var build: String
+
+    init(url: URL? = ScanResultStore.defaultURL, build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") {
+        self.url = url
+        self.build = build
+    }
+
+    static var defaultURL: URL? {
+        // 単体試験の中では、利用者の保存先に触らない。
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+        return support.appendingPathComponent("RoamSwitch/scan_result_cache.json")
+    }
+
+    /// 試験用。読み込み済みの印を戻す(新しい「起動」を模す)。
+    func resetForTesting() { lock.lock(); loaded = false; lastWrite = .distantPast; lock.unlock() }
+
+    func loadOnce(now: Date = Date()) {
+        lock.lock()
+        if loaded { lock.unlock(); return }
+        loaded = true
+        let url = self.url, build = self.build
+        lock.unlock()
+        guard let url else { return }
+        // 通常のファイルだけ(シンボリックリンクは読まない)。読めない、壊れているときは、黙って空から始める。
+        var st = stat()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= Int64(Self.maxFileBytes + 1024 * 1024),
+              let data = try? Data(contentsOf: url), let payload = Self.decode(data, build: build) else { return }
+        PackageCveScanLanguages.parsedLockfileCache.restore(payload.lockfiles, now: now)
+        TyposquatGuard.declaredNamesCache.restore(payload.declaredNames, now: now)
+        PackageCveScriptScan.observedManifestCache.restore(payload.manifests, now: now)
+        PackageCveScriptScan.restoreNativeProbes(payload.nativeProbes, now: now)
+    }
+
+    /// 変わっていれば、まとめて 1 回書く。`force` は間隔を問わない(アプリの終了時)。
+    func saveIfNeeded(force: Bool = false, now: Date = Date()) {
+        lock.lock()
+        let url = self.url, build = self.build
+        let due = force || now.timeIntervalSince(lastWrite) >= Self.minWriteInterval
+        lock.unlock()
+        guard let url, due else { return }
+        let changed = PackageCveScanLanguages.parsedLockfileCache.isDirty || TyposquatGuard.declaredNamesCache.isDirty
+            || PackageCveScriptScan.observedManifestCache.isDirty || PackageCveScriptScan.nativeProbesDirty
+        guard changed else { return }
+        var payload = Payload(build: build)
+        payload.lockfiles = PackageCveScanLanguages.parsedLockfileCache.exportSlots(now: now)
+        payload.declaredNames = TyposquatGuard.declaredNamesCache.exportSlots(now: now)
+        payload.manifests = PackageCveScriptScan.observedManifestCache.exportSlots(now: now)
+        payload.nativeProbes = PackageCveScriptScan.exportNativeProbes(now: now)
+        guard !build.isEmpty, let data = Self.encode(payload) else { return }
+        guard Self.writeAtomically(data, to: url) else { return }
+        lock.lock(); lastWrite = now; lock.unlock()
+    }
+
+    /// 同じフォルダーの一時ファイルに 0600 で書いて、置き換える。途中で止まっても、前のファイルは壊れない。
+    static func writeAtomically(_ data: Data, to url: URL) -> Bool {
+        let directory = url.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let temporary = directory.appendingPathComponent(".scan_result_cache.\(UUID().uuidString).tmp")
+            guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return false }
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+            } else {
+                try FileManager.default.moveItem(at: temporary, to: url)
+            }
+            return true
+        } catch { return false }
+    }
 }

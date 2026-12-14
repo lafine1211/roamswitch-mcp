@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -290,7 +290,7 @@ extension PackageCveScriptScan {
     private static func observePackage(dir: String, root: String) -> Observed? {
         guard let manifest = SafeScanFS.classify(dir + "/package.json", root: root), manifest.kind == .regularFile else { return nil }
         // 周期・起動時の走査では、印が前回と同じ package.json は、読み直さず前回の版と scripts を使う。
-        guard let declared = observedManifestCache.value(forPath: manifest.path, compute: { () -> ObservedManifest? in
+        guard let declared = observedManifestCache.value(forPath: manifest.path, compute: { () -> PersistedManifest? in
             guard let data = SafeScanFS.readRegularFile(atPath: manifest.path),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
             var scripts: [String: String] = [:]
@@ -299,30 +299,60 @@ extension PackageCveScriptScan {
                     if let command = declared[name] as? String, !command.isEmpty { scripts[name] = command }
                 }
             }
-            return ObservedManifest(version: (object["version"] as? String) ?? "", scripts: scripts)
+            return PersistedManifest(version: (object["version"] as? String) ?? "", scripts: scripts)
         }) else { return nil }
         return Observed(version: declared.version, scripts: declared.scripts, native: cachedHasCompiledCode(packageDir: dir, root: root))
     }
 
-    private struct ObservedManifest { let version: String; let scripts: [String: String] }
-    private static let observedManifestCache = FileResultCache<ObservedManifest>()
+    /// What is written to disk of an observed manifest: the version only, and only for a package with no lifecycle script.
+    /// A package with a script keeps its command text in memory only (a command may hold a token); it is read again after a restart.
+    struct PersistedManifest: Codable {
+        let version: String
+        let scripts: [String: String]
+    }
+    static let observedManifestCache = FileResultCache<PersistedManifest>(persistable: { $0.scripts.isEmpty })
 
+    struct PathStamp: Codable { var path: String; var stamp: FolderTreeIndex.Stamp }
     /// What `hasCompiledCode` looked at: the folders it listed and the files without an extension whose first bytes it may read.
     /// The answer is a function of exactly these, so it is reused while none of them has changed.
-    private struct NativeProbe {
+    struct NativeProbe: Codable {
         var native: Bool
-        var dirs: [(path: String, stamp: FolderTreeIndex.Stamp)]
-        var files: [(path: String, stamp: FolderTreeIndex.Stamp)]
+        var dirs: [PathStamp]
+        var files: [PathStamp]
+        var savedAt: Double
     }
     private static let nativeProbeLock = NSLock()
     nonisolated(unsafe) private static var nativeProbes: [String: NativeProbe] = [:]
+    nonisolated(unsafe) private static var nativeProbesChanged = false
+
+    static var nativeProbesDirty: Bool { nativeProbeLock.lock(); defer { nativeProbeLock.unlock() }; return nativeProbesChanged }
+
+    static func exportNativeProbes(now: Date) -> [String: NativeProbe] {
+        nativeProbeLock.lock(); defer { nativeProbeLock.unlock() }
+        nativeProbesChanged = false
+        return nativeProbes.filter { _, probe in
+            ScanResultStore.isFresh(Date(timeIntervalSince1970: probe.savedAt), now: now)
+                && (probe.dirs + probe.files).allSatisfy { FolderTreeIndex.isCacheable($0.stamp, now: now) }
+        }
+    }
+
+    static func restoreNativeProbes(_ saved: [String: NativeProbe], now: Date) {
+        nativeProbeLock.lock(); defer { nativeProbeLock.unlock() }
+        for (path, probe) in saved where nativeProbes[path] == nil && nativeProbes.count < 20_000 {
+            guard ScanResultStore.isFresh(Date(timeIntervalSince1970: probe.savedAt), now: now) else { continue }
+            nativeProbes[path] = probe
+        }
+    }
+
+    /// 試験用。
+    static func clearNativeProbes() { nativeProbeLock.lock(); nativeProbes.removeAll(); nativeProbesChanged = false; nativeProbeLock.unlock() }
 
     private static func cachedHasCompiledCode(packageDir: String, root: String) -> Bool {
         guard FolderTreeIndex.isSharedScopeActive else { return hasCompiledCode(packageDir: packageDir, root: root) }
         nativeProbeLock.lock()
         let known = nativeProbes[packageDir]
         nativeProbeLock.unlock()
-        if let known,
+        if let known, ScanResultStore.isFresh(Date(timeIntervalSince1970: known.savedAt), now: Date()),
            known.dirs.allSatisfy({ d in FolderTreeIndex.stamp(ofPath: d.path).map { FolderTreeIndex.isUnchanged(d.stamp, $0) } ?? false }),
            known.files.allSatisfy({ f in FolderTreeIndex.stamp(ofPath: f.path).map { FolderTreeIndex.isUnchanged(f.stamp, $0) } ?? false }) {
             return known.native
@@ -330,22 +360,23 @@ extension PackageCveScriptScan {
         var seenDirs: [String] = [], seenFiles: [String] = []
         let now = Date()  // 探索を始める前の時刻。これより後に変わったものがある印は、覚えない。
         let native = compiledCode(packageDir: packageDir, root: root, dirs: &seenDirs, files: &seenFiles)
-        var dirStamps: [(String, FolderTreeIndex.Stamp)] = [], fileStamps: [(String, FolderTreeIndex.Stamp)] = []
+        var dirStamps: [PathStamp] = [], fileStamps: [PathStamp] = []
         var cacheable = true
         for path in seenDirs {
             guard let s = FolderTreeIndex.stamp(ofPath: path), FolderTreeIndex.isCacheable(s, now: now) else { cacheable = false; break }
-            dirStamps.append((path, s))
+            dirStamps.append(PathStamp(path: path, stamp: s))
         }
         if cacheable {
             for path in seenFiles {
                 guard let s = FolderTreeIndex.stamp(ofPath: path), FolderTreeIndex.isCacheable(s, now: now) else { cacheable = false; break }
-                fileStamps.append((path, s))
+                fileStamps.append(PathStamp(path: path, stamp: s))
             }
         }
         if cacheable {
             nativeProbeLock.lock()
             if nativeProbes.count >= 20_000 { nativeProbes.removeAll() }
-            nativeProbes[packageDir] = NativeProbe(native: native, dirs: dirStamps.map { (path: $0.0, stamp: $0.1) }, files: fileStamps.map { (path: $0.0, stamp: $0.1) })
+            nativeProbes[packageDir] = NativeProbe(native: native, dirs: dirStamps, files: fileStamps, savedAt: now.timeIntervalSince1970)
+            nativeProbesChanged = true
             nativeProbeLock.unlock()
         }
         return native

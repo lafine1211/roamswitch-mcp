@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -621,7 +621,7 @@ enum PackageCveScanLanguages {
 
     // MARK: - Lockfile parsing
 
-    struct WatchedDependency {
+    struct WatchedDependency: Codable {
         let ecosystem: String
         let name: String
         let version: String
@@ -863,7 +863,10 @@ enum PackageCveScanLanguages {
     ]
 
     /// Parsed lockfiles of periodic scans, by path (see `FileResultCache`). Not used for a scan the person asked for.
-    private static let parsedLockfileCache = FileResultCache<[WatchedDependency]>()
+    /// Persisted across restarts (see `ScanResultStore`) except entries whose name or version looks like a URL (it could carry a credential).
+    static let parsedLockfileCache = FileResultCache<[WatchedDependency]>(persistable: { deps in
+        !deps.contains { $0.name.contains("://") || $0.version.contains("://") }
+    })
 
     /// The file names `scanWatchedFolder` reads (what a watch for changed dependencies listens for).
     static var lockfileNames: Set<String> { Set(lockfileParsers.keys) }

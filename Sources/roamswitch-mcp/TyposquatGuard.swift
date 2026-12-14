@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -352,7 +352,7 @@ enum TyposquatGuard {
     }
 
     /// The names each `package.json` declares, of periodic scans (see `FileResultCache`). Not used for a scan the person asked for.
-    private static let declaredNamesCache = FileResultCache<Set<String>>()
+    static let declaredNamesCache = FileResultCache<Set<String>>()
 
     static func scanPackageJSON(_ projectDir: URL, against popular: PopularIndex, root: String? = nil, allowed: Set<String> = []) -> [Finding] {
         guard let base = SafeScanFS.canonicalPath(projectDir.path),
