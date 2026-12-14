@@ -40,7 +40,7 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint WiFiSecurityMoni
       RoamSwitchKnowledgeBaseContent_it RoamSwitchKnowledgeBaseContent_ptPT \
       MCPResponseFormatting ProtectionPreset MCPProtocol MCPServer RoamSwitchMCPSkillsContent RoamSwitchThreatBriefsContent MCPToolCallLog \
       PackageCveScan NodeRuntimeScan PhpRuntimeScan FirewallAllowList PackageCveMapData PackageCveScanLanguages PackageCveMapLanguagesData \
-      PackageCveScriptScan FolderTreeIndex NpmAuditSignatures TyposquatGuard MCPConfigAuditor \
+      PackageCveScriptScan FolderTreeIndex DirListingStore NpmAuditSignatures TyposquatGuard MCPConfigAuditor \
       SecretLeakScanning FrontendBundleScan TrustAnchorCheck ReflectedXssProbe SecurityLogAuditor LogTemplateAnalyzer QuarantineManager CanaryStatusReader \
       RansomwareEntropyStatusReader ForensicCaptureManager HoneytokenStatusReader \
       BrowserCredentialWatchStatusReader \

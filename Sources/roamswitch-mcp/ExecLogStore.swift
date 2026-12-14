@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -30,6 +30,11 @@ import CryptoKit
 // reordered ahead of a checkpoint is detected even in the open segment. What stays outside is the
 // stretch after the newest checkpoint (`uncheckedTailRecords`), and a checkpoint line cut off with
 // everything after it. Older logs have no checkpoint lines and verify as before.
+//
+// Writes: the lines of one `append` go to the file in one `write`. `flush()` fsyncs at most every
+// `syncIntervalSecs` (5 s); a checkpoint, closing a segment, `flush(force: true)` and `close()` always fsync. A
+// process exit loses nothing (the bytes are in the kernel's cache); a sudden power loss can lose the newest records,
+// at most that interval's worth, and the hash chain still verifies up to what reached the disk.
 //
 // Retention marker: `<dir>/retention.json` ({"v":1,"removedThroughIndex":N,"removedCount":C,"updated":ts})
 // records that the oldest segments up to index N were deleted by the recorder's own
@@ -188,6 +193,8 @@ public final class ExecLogWriter {
         public var hardCapFactor: Int
         /// Whether the volume of the log is short of space (under 5 % or 1 GiB free); `nil` when it cannot be read.
         public var diskShort: (URL) -> Bool?
+        /// Minimum seconds between two fsyncs done by `flush()`.
+        public var syncIntervalSecs: TimeInterval = ExecLogWriter.defaultSyncIntervalSecs
 
         public static let defaultMinRetentionSecs: Double = 72 * 3600
 
@@ -284,29 +291,66 @@ public final class ExecLogWriter {
         }
     }
 
-    /// Appends complete JSON lines (no trailing newline in each element).
+    /// Appends complete JSON lines (no trailing newline in each element). The lines of one call are joined and
+    /// written with a single `write` per segment (a segment is still cut on a line boundary, exactly where the
+    /// one-write-per-line version cut it), so the bytes on disk and the hash chain are the same as before.
     public func append(lines: [Data]) {
         guard !lines.isEmpty else { return }
-        for line in lines {
-            if handle == nil || currentBytes >= options.segmentBytes { rotate() }
-            guard let h = handle else { return }
-            var buf = line
-            buf.append(0x0A)
-            do { try h.write(contentsOf: buf) } catch { closeSegment(seal: false); return }
-            if options.hashChain { hasher.update(data: buf) }
-            currentBytes += buf.count
-            currentCount += 1
-            recordsSinceCheckpoint += 1
+        var pending = Data()
+        var pendingCount = 0
+        /// Writes what is collected into the open segment; false when the write failed (segment closed).
+        func commit() -> Bool {
+            guard pendingCount > 0 else { return true }
+            guard let h = handle else { return false }
+            do { try h.write(contentsOf: pending) } catch { closeSegment(seal: false); return false }
+            writeCalls += 1
+            if options.hashChain { hasher.update(data: pending) }
+            currentBytes += pending.count
+            currentCount += pendingCount
+            recordsSinceCheckpoint += pendingCount
+            pending.removeAll(keepingCapacity: true)
+            pendingCount = 0
+            return true
         }
+        for line in lines {
+            if handle == nil || currentBytes + pending.count >= options.segmentBytes {
+                guard commit() else { return }
+                rotate()
+            }
+            guard handle != nil else { return }
+            pending.append(line)
+            pending.append(0x0A)
+            pendingCount += 1
+        }
+        _ = commit()
     }
 
-    /// fsync the current segment (call after each flushed batch).
-    public func flush() {
+    /// Seconds between two fsyncs of the open segment from `flush()`. A sudden power loss can lose at most this
+    /// much of the newest records; closing a segment, `flush(force: true)` and a checkpoint always fsync.
+    public static let defaultSyncIntervalSecs: TimeInterval = 5
+
+    /// Number of `write` calls and of fsyncs this writer has made (read by tests).
+    public private(set) var writeCalls = 0
+    public private(set) var syncCalls = 0
+    private var lastSyncAt = Date.distantPast
+
+    private func sync() {
+        try? handle?.synchronize()
+        syncCalls += 1
+        lastSyncAt = Date()
+    }
+
+    /// Writes a due checkpoint and fsyncs the current segment at most every `options.syncIntervalSecs`
+    /// (call after each batch). `force` fsyncs now (stop, shutdown, the eslogger ending).
+    public func flush(force: Bool = false) {
+        var checkpointed = false
         if options.hashChain, recordsSinceCheckpoint > 0,
            Date().timeIntervalSince(lastCheckpointAt) >= Self.checkpointInterval {
             writeCheckpoint()
+            checkpointed = true
         }
-        try? handle?.synchronize()
+        guard handle != nil else { return }
+        if force || checkpointed || Date().timeIntervalSince(lastSyncAt) >= options.syncIntervalSecs { sync() }
     }
 
     /// Seals the records written so far into the open segment with a checkpoint line, if any came in since
@@ -424,6 +468,7 @@ public final class ExecLogWriter {
             try? h.write(contentsOf: Data(sealLine(hash: hash, count: currentCount).utf8))
         }
         try? h.synchronize()
+        syncCalls += 1
         try? h.close()
         handle = nil
         currentURL = nil

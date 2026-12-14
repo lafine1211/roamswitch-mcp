@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -36,6 +36,7 @@ final class FolderTreeIndex: @unchecked Sendable {
     /// `skip` の名前の中には下りない。`list` は、ディレクトリの子を返す関数(試験で差し替える)。
     static func buildListing(root: String, maxDepth: Int = maxDepth, skip: Set<String> = skipDirNames,
                              maxEntries: Int = maxEntriesPerRoot,
+                             weight: ((String, [Entry]) -> Int)? = nil,
                              list: (String, String) -> [Entry]) -> Listing {
         var out: Listing = [:]
         var total = 0
@@ -45,7 +46,7 @@ final class FolderTreeIndex: @unchecked Sendable {
             if total >= maxEntries { break }
             let children = list(dir, root)
             out[dir] = children
-            total += children.count
+            total += weight?(dir, children) ?? children.count
             guard depth < maxDepth else { continue }
             // 一覧の順に処理するため、逆順に積む。
             for entry in children.reversed() where entry.kind == .directory && !skip.contains(entry.name) {
@@ -53,6 +54,17 @@ final class FolderTreeIndex: @unchecked Sendable {
             }
         }
         return out
+    }
+
+    /// 索引を使う検査が、一覧の中から名前で探す通常ファイル(lockfile、requirements、pip.conf、package.json など)か。
+    /// `DirListingStore` は、ここに入らない通常ファイルの名前を覚えない。検査が探す名前を足したときは、ここにも足す(試験が、各検査の名前の集合が入っていることを確かめる)。
+    static func isScanRelevantFileName(_ name: String) -> Bool {
+        PackageCveScanLanguages.lockfileNames.contains(name)
+            || DependencySourceScan.npmLockfiles.contains(name)
+            || DependencySourceScan.isRequirementsFile(name)
+            // `LockfileTamperGuard.lockfileBasenames`(この索引を共有する MCP 側の対象には、その型がない。試験が、同じ集合であることを確かめる)。
+            || ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json"].contains(name)
+            || ["bun.lock", "bun.lockb", "uv.lock", "pip.conf", "pyproject.toml", "uv.toml", "package.json"].contains(name)
     }
 
     /// ファイルの「変わっていない」の判定に使う印。内容を読まずに、読み直すかどうかを決める。
@@ -92,6 +104,8 @@ final class FolderTreeIndex: @unchecked Sendable {
     private let lock = NSLock()
     private let buildLock = NSLock()
     private var listings: [String: Listing] = [:]
+    /// 根ごとの、一覧が「一部」(検査が使わない通常ファイルの名前を覚えていない)のディレクトリ。
+    private var partials: [String: Set<String>] = [:]
     private var builtAt: [String: Date] = [:]
     private var generation = 0
 
@@ -102,6 +116,7 @@ final class FolderTreeIndex: @unchecked Sendable {
         lock.lock()
         generation += 1
         listings.removeAll()
+        partials.removeAll()
         builtAt.removeAll()
         lock.unlock()
     }
@@ -114,6 +129,8 @@ final class FolderTreeIndex: @unchecked Sendable {
     private static let counterLock = NSLock()
     static var liveReadCount: Int { counterLock.lock(); defer { counterLock.unlock() }; return liveReads }
     static func resetLiveReadCount() { counterLock.lock(); liveReads = 0; counterLock.unlock() }
+    /// 索引を作るときの、ディレクトリを実際に読む処理(`DirListingStore.Lister`)が、読んだ回数に足す。
+    static func noteLiveRead() { countLiveRead() }
     private static func countLiveRead() { counterLock.lock(); liveReads += 1; counterLock.unlock() }
 
     /// ディレクトリを実際に読む(回数を数える)。
@@ -123,8 +140,16 @@ final class FolderTreeIndex: @unchecked Sendable {
     }
 
     /// `folders` の索引を用意する。有効な索引があればそれを使い、なければ 1 回だけ探索して作る。
+    /// `list` を渡したときは、それだけで読む(試験用)。渡さないときは、`dirStore` が有効なら、印が前回と同じディレクトリを読まずに前回の一覧を使う。
     func prepare(folders: [String], now: Date = Date(),
-                 list: @escaping (String, String) -> [Entry] = { FolderTreeIndex.liveChildren(ofDirectory: $0, root: $1) }) -> [String: Listing] {
+                 list: ((String, String) -> [Entry])? = nil,
+                 dirStore: DirListingStore = .shared) -> [String: Listing] {
+        prepareDetailed(folders: folders, now: now, list: list, dirStore: dirStore).listings
+    }
+
+    func prepareDetailed(folders: [String], now: Date = Date(),
+                         list: ((String, String) -> [Entry])? = nil,
+                         dirStore: DirListingStore = .shared) -> (listings: [String: Listing], partials: [String: Set<String>]) {
         var roots: [String] = []
         for folder in folders {
             guard let root = SafeScanFS.canonicalPath(folder), !roots.contains(root) else { continue }
@@ -133,31 +158,45 @@ final class FolderTreeIndex: @unchecked Sendable {
         buildLock.lock()
         defer { buildLock.unlock() }
         var result: [String: Listing] = [:]
+        var partialResult: [String: Set<String>] = [:]
         for root in roots {
             lock.lock()
             let known = listings[root]
+            let knownPartial = partials[root] ?? []
             let fresh = builtAt[root].map { now.timeIntervalSince($0) < Self.timeToLive } ?? false
             let startedGeneration = generation
             lock.unlock()
-            if let known, fresh { result[root] = known; continue }
-            let built = Self.buildListing(root: root, list: list)
+            if let known, fresh { result[root] = known; partialResult[root] = knownPartial; continue }
+            let built: Listing
+            var partial: Set<String> = []
+            if let list {
+                built = Self.buildListing(root: root, list: list)
+            } else if let lister = dirStore.makeLister(root: root, now: now) {
+                built = Self.buildListing(root: root, weight: { lister.weight($0, $1) }, list: { lister.list($0, $1) })
+                partial = lister.partialDirs
+            } else {
+                built = Self.buildListing(root: root, list: { FolderTreeIndex.liveChildren(ofDirectory: $0, root: $1) })
+            }
             result[root] = built
+            partialResult[root] = partial
             lock.lock()
             // 作っている間に変更の通知があったときは、この走査では使うが、覚えない。
             if generation == startedGeneration {
                 listings[root] = built
+                partials[root] = partial
                 builtAt[root] = now
             }
             lock.unlock()
         }
-        return result
+        return (result, partialResult)
     }
 
     // MARK: 走査の範囲(スレッドごと)
 
     private final class Scope {
         let listings: [String: Listing]
-        init(_ listings: [String: Listing]) { self.listings = listings }
+        let partials: [String: Set<String>]
+        init(_ listings: [String: Listing], partials: [String: Set<String>]) { self.listings = listings; self.partials = partials }
     }
     private static let scopeKey = "com.tetsuharu.RoamSwitch.FolderTreeIndex.scope"
 
@@ -174,18 +213,21 @@ final class FolderTreeIndex: @unchecked Sendable {
         }
         // 前回までの検査結果の覚えを、最初の走査の前に 1 回だけ読む。走査の終わりに、変わっていれば 1 回だけ書く。
         ScanResultStore.shared.loadOnce()
-        defer { ScanResultStore.shared.saveIfNeeded() }
-        let prepared = prepare(folders: folders)
+        DirListingStore.shared.loadOnce()
+        defer { ScanResultStore.shared.saveIfNeeded(); DirListingStore.shared.saveIfNeeded() }
+        let prepared = prepareDetailed(folders: folders)
         let dict = Thread.current.threadDictionary
         let previous = dict[Self.scopeKey]
-        dict[Self.scopeKey] = Scope(prepared)
+        dict[Self.scopeKey] = Scope(prepared.listings, partials: prepared.partials)
         defer { if let previous { dict[Self.scopeKey] = previous } else { dict.removeObject(forKey: Self.scopeKey) } }
         return body()
     }
 
     /// 検査が子を引くときの入口。`SafeScanFS.children(ofDirectory:root:)` と同じ結果を返す。
-    static func children(ofDirectory dir: String, root: String) -> [Entry] {
-        if let listed = currentScope?.listings[root]?[dir] { return listed }
+    /// `needsAllEntries` は、一覧の全部のエントリー(検査が使わない名前も、`size` も)を要る検査が付ける。一覧が「一部」のディレクトリは、その場で読む。
+    static func children(ofDirectory dir: String, root: String, needsAllEntries: Bool = false) -> [Entry] {
+        if let scope = currentScope, let listed = scope.listings[root]?[dir],
+           !(needsAllEntries && scope.partials[root]?.contains(dir) == true) { return listed }
         return liveChildren(ofDirectory: dir, root: root)
     }
 }

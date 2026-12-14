@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -482,9 +482,9 @@ enum DependencySourceScan {
 
     private static let skipDirNames: Set<String> =
         [".git", "node_modules", "vendor", "target", ".venv", "venv", "dist", "build", ".tox"]
-    private static let npmLockfiles: Set<String> = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"]
+    static let npmLockfiles: Set<String> = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"]
 
-    private static func isRequirementsFile(_ name: String) -> Bool {
+    static func isRequirementsFile(_ name: String) -> Bool {
         name.hasPrefix("requirements") && name.hasSuffix(".txt")
     }
 

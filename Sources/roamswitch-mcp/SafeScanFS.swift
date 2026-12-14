@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -60,10 +60,17 @@ enum SafeScanFS {
     /// regular file located inside `root` (canonical). A symlink is resolved and
     /// re-verified against `root`.
     static func classify(_ path: String, root: String) -> Entry? {
+        var wasLink = false
+        return classify(path, root: root, wasLink: &wasLink)
+    }
+
+    /// `classify` に加えて、そのエントリ自身がシンボリックリンクだったか(`lstat` の結果)を返す。
+    static func classify(_ path: String, root: String, wasLink: inout Bool) -> Entry? {
         var st = stat()
         guard lstat(path, &st) == 0 else { return nil }
         var resolved = path
         if (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            wasLink = true
             guard let real = canonicalPath(path), isWithin(real, root: root),
                   lstat(real, &st) == 0 else { return nil }
             resolved = real
@@ -90,6 +97,30 @@ enum SafeScanFS {
             out.append(Entry(name: name, path: entry.path, kind: entry.kind, size: entry.size))
         }
         return out
+    }
+
+    struct DetailedChildren {
+        var entries: [Entry]
+        /// `contentsOfDirectory` が返した名前の数(除かれたものも含む)。
+        var rawCount: Int
+        /// 名前の中に、シンボリックリンクが 1 つでもあったか(行き先の変化がこのディレクトリの印に出ないため、呼び出し側が覚えない判断に使う)。
+        var sawSymlink: Bool
+    }
+
+    /// `children(ofDirectory:root:)` と同じ結果に、数とシンボリックリンクの有無を添える。ディレクトリを読めなければ nil。
+    static func childrenDetailed(ofDirectory dir: String, root: String) -> DetailedChildren? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return nil }
+        var out: [Entry] = []
+        var sawLink = false
+        for name in names.sorted() {
+            HeavyScanThrottle.yieldIfNeeded()
+            var wasLink = false
+            let entry = classify((dir as NSString).appendingPathComponent(name), root: root, wasLink: &wasLink)
+            if wasLink { sawLink = true }
+            guard let entry else { continue }
+            out.append(Entry(name: name, path: entry.path, kind: entry.kind, size: entry.size))
+        }
+        return DetailedChildren(entries: out, rawCount: names.count, sawSymlink: sawLink)
     }
 
     /// Reads a regular file without following a final-component symlink, with a

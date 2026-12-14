@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.12 (build 248).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -396,7 +396,7 @@ extension PackageCveScriptScan {
         defer { dirs = seenDirs; files = seenFiles }
         func walk(_ dir: String, depth: Int) -> Bool {
             seenDirs.append(dir)
-            for entry in FolderTreeIndex.children(ofDirectory: dir, root: root) {
+            for entry in FolderTreeIndex.children(ofDirectory: dir, root: root, needsAllEntries: true) {
                 visited += 1
                 if visited > nativeScanMaxEntries { return false }
                 switch entry.kind {
