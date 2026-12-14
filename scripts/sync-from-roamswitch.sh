@@ -102,6 +102,12 @@ if [ -f "$PROJ" ]; then
     exit 1
   fi
 fi
+# `CHECK_ONLY=1`: stop after Guard 1 (the app's release script runs this before it builds, so a source file added
+# to the RoamSwitchMCPServer target without being listed here stops the release before the build, not after it).
+if [ "${CHECK_ONLY:-0}" = "1" ]; then
+  echo "The source arrays match the RoamSwitchMCPServer target."
+  exit 0
+fi
 
 TDST="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Tests/roamswitch-mcpTests"
 
