@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.10 (build 246).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -862,6 +862,9 @@ enum PackageCveScanLanguages {
         "pom.xml": parsePomXml,
     ]
 
+    /// Parsed lockfiles of periodic scans, by path (see `FileResultCache`). Not used for a scan the person asked for.
+    private static let parsedLockfileCache = FileResultCache<[WatchedDependency]>()
+
     /// The file names `scanWatchedFolder` reads (what a watch for changed dependencies listens for).
     static var lockfileNames: Set<String> { Set(lockfileParsers.keys) }
 
@@ -880,7 +883,7 @@ enum PackageCveScanLanguages {
         var out: [WatchedDependency] = []
         guard let base = SafeScanFS.canonicalPath(folder.path) else { return out }
         let scopeRoot = root ?? base
-        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot) {
+        for entry in FolderTreeIndex.children(ofDirectory: base, root: scopeRoot) {
             if entry.kind == .directory {
                 if maxDepth > 0, !skipDirNames.contains(entry.name) {
                     out.append(contentsOf: scanWatchedFolder(URL(fileURLWithPath: entry.path), maxDepth: maxDepth - 1, root: scopeRoot))
@@ -888,9 +891,13 @@ enum PackageCveScanLanguages {
                 continue
             }
             if let parser = lockfileParsers[entry.name],
-               let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes),
-               let text = String(data: data, encoding: .utf8) {
-                out.append(contentsOf: parser(text).map {
+               // 周期・起動時の走査では、印(inode、大きさ、更新・変更時刻)が前回と同じ lockfile は、読み直さず前回の解析の結果を使う。
+               let parsed = parsedLockfileCache.value(forPath: entry.path, compute: { () -> [WatchedDependency]? in
+                   guard let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes),
+                         let text = String(data: data, encoding: .utf8) else { return nil }
+                   return parser(text)
+               }) {
+                out.append(contentsOf: parsed.map {
                     WatchedDependency(ecosystem: $0.ecosystem, name: $0.name, version: $0.version, lockfile: entry.path)
                 })
             }

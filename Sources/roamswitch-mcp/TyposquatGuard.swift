@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.10 (build 246).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -351,17 +351,22 @@ enum TyposquatGuard {
         scanPackageJSON(projectDir, against: PopularIndex(popular), root: root, allowed: allowed)
     }
 
+    /// The names each `package.json` declares, of periodic scans (see `FileResultCache`). Not used for a scan the person asked for.
+    private static let declaredNamesCache = FileResultCache<Set<String>>()
+
     static func scanPackageJSON(_ projectDir: URL, against popular: PopularIndex, root: String? = nil, allowed: Set<String> = []) -> [Finding] {
         guard let base = SafeScanFS.canonicalPath(projectDir.path),
-              let manifest = SafeScanFS.readFile(base + "/package.json", root: root ?? base),
-              let obj = try? JSONSerialization.jsonObject(with: manifest.data) as? [String: Any] else { return [] }
-
-        var names: Set<String> = []
-        for field in ["dependencies", "devDependencies", "optionalDependencies"] {
-            if let deps = obj[field] as? [String: Any] {
-                names.formUnion(deps.keys)
-            }
-        }
+              let manifest = SafeScanFS.classify(base + "/package.json", root: root ?? base), manifest.kind == .regularFile,
+              // 周期・起動時の走査では、印が前回と同じ package.json は、読み直さず前回の名前の一覧を使う。
+              let names = declaredNamesCache.value(forPath: manifest.path, compute: { () -> Set<String>? in
+                  guard let data = SafeScanFS.readRegularFile(atPath: manifest.path),
+                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                  var names: Set<String> = []
+                  for field in ["dependencies", "devDependencies", "optionalDependencies"] {
+                      if let deps = obj[field] as? [String: Any] { names.formUnion(deps.keys) }
+                  }
+                  return names
+              }) else { return [] }
         let scanRoot = root ?? base
         return names.subtracting(allowed).sorted().compactMap { name in
             guard var finding = checkName(name, against: popular, hasInstallCode: { dependencyHasInstallCode(project: base, root: scanRoot, name: name) }) else { return nil }
@@ -413,7 +418,7 @@ enum TyposquatGuard {
         var out = scanPackageJSON(URL(fileURLWithPath: base), against: popular, root: scopeRoot, allowed: allowed)
         guard maxDepth > 0 else { return out }
         // Symlinks leaving the scan root are skipped (`SafeScanFS`).
-        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot)
+        for entry in FolderTreeIndex.children(ofDirectory: base, root: scopeRoot)
         where entry.kind == .directory && !skipDirNames.contains(entry.name) {
             out.append(contentsOf: scanWatchedFolder(
                 URL(fileURLWithPath: entry.path), maxDepth: maxDepth - 1, against: popular, root: scopeRoot, allowed: allowed

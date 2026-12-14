@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.10 (build 246). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.11 (build 247). Do not edit here; see SYNC.md.
 
 import Foundation
 @testable import roamswitch_mcp

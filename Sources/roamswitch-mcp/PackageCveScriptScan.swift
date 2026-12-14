@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.10 (build 246).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.11 (build 247).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -87,7 +87,7 @@ enum PackageCveScriptScan {
         var out: [Finding] = []
         guard let base = SafeScanFS.canonicalPath(folder.path) else { return out }
         let scopeRoot = root ?? base
-        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot) {
+        for entry in FolderTreeIndex.children(ofDirectory: base, root: scopeRoot) {
             guard entry.kind == .directory else { continue }
             let entryURL = URL(fileURLWithPath: entry.path)
             if entry.name == "node_modules" {
@@ -264,7 +264,7 @@ extension PackageCveScriptScan {
     private static func observeWatchedFolder(_ folder: URL, maxDepth: Int, root: String?, into out: inout Observation) {
         guard let base = SafeScanFS.canonicalPath(folder.path) else { return }
         let scopeRoot = root ?? base
-        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot) where entry.kind == .directory {
+        for entry in FolderTreeIndex.children(ofDirectory: base, root: scopeRoot) where entry.kind == .directory {
             if entry.name == "node_modules" {
                 out[entry.path] = observeNodeModules(entry.path, root: scopeRoot)
             } else if maxDepth > 0, !skipDirNames.contains(entry.name) {
@@ -275,9 +275,9 @@ extension PackageCveScriptScan {
 
     private static func observeNodeModules(_ path: String, root: String) -> [String: Observed] {
         var out: [String: Observed] = [:]
-        for entry in SafeScanFS.children(ofDirectory: path, root: root) where entry.kind == .directory {
+        for entry in FolderTreeIndex.children(ofDirectory: path, root: root) where entry.kind == .directory {
             if entry.name.hasPrefix("@") {
-                for scoped in SafeScanFS.children(ofDirectory: entry.path, root: root) where scoped.kind == .directory {
+                for scoped in FolderTreeIndex.children(ofDirectory: entry.path, root: root) where scoped.kind == .directory {
                     if let seen = observePackage(dir: scoped.path, root: root) { out["\(entry.name)/\(scoped.name)"] = seen }
                 }
             } else if !entry.name.hasPrefix("."), let seen = observePackage(dir: entry.path, root: root) {
@@ -288,24 +288,84 @@ extension PackageCveScriptScan {
     }
 
     private static func observePackage(dir: String, root: String) -> Observed? {
-        guard let manifest = SafeScanFS.readFile(dir + "/package.json", root: root),
-              let object = try? JSONSerialization.jsonObject(with: manifest.data) as? [String: Any] else { return nil }
-        var scripts: [String: String] = [:]
-        if let declared = object["scripts"] as? [String: Any] {
-            for name in lifecycleScriptNames {
-                if let command = declared[name] as? String, !command.isEmpty { scripts[name] = command }
+        guard let manifest = SafeScanFS.classify(dir + "/package.json", root: root), manifest.kind == .regularFile else { return nil }
+        // 周期・起動時の走査では、印が前回と同じ package.json は、読み直さず前回の版と scripts を使う。
+        guard let declared = observedManifestCache.value(forPath: manifest.path, compute: { () -> ObservedManifest? in
+            guard let data = SafeScanFS.readRegularFile(atPath: manifest.path),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            var scripts: [String: String] = [:]
+            if let declared = object["scripts"] as? [String: Any] {
+                for name in lifecycleScriptNames {
+                    if let command = declared[name] as? String, !command.isEmpty { scripts[name] = command }
+                }
+            }
+            return ObservedManifest(version: (object["version"] as? String) ?? "", scripts: scripts)
+        }) else { return nil }
+        return Observed(version: declared.version, scripts: declared.scripts, native: cachedHasCompiledCode(packageDir: dir, root: root))
+    }
+
+    private struct ObservedManifest { let version: String; let scripts: [String: String] }
+    private static let observedManifestCache = FileResultCache<ObservedManifest>()
+
+    /// What `hasCompiledCode` looked at: the folders it listed and the files without an extension whose first bytes it may read.
+    /// The answer is a function of exactly these, so it is reused while none of them has changed.
+    private struct NativeProbe {
+        var native: Bool
+        var dirs: [(path: String, stamp: FolderTreeIndex.Stamp)]
+        var files: [(path: String, stamp: FolderTreeIndex.Stamp)]
+    }
+    private static let nativeProbeLock = NSLock()
+    nonisolated(unsafe) private static var nativeProbes: [String: NativeProbe] = [:]
+
+    private static func cachedHasCompiledCode(packageDir: String, root: String) -> Bool {
+        guard FolderTreeIndex.isSharedScopeActive else { return hasCompiledCode(packageDir: packageDir, root: root) }
+        nativeProbeLock.lock()
+        let known = nativeProbes[packageDir]
+        nativeProbeLock.unlock()
+        if let known,
+           known.dirs.allSatisfy({ d in FolderTreeIndex.stamp(ofPath: d.path).map { FolderTreeIndex.isUnchanged(d.stamp, $0) } ?? false }),
+           known.files.allSatisfy({ f in FolderTreeIndex.stamp(ofPath: f.path).map { FolderTreeIndex.isUnchanged(f.stamp, $0) } ?? false }) {
+            return known.native
+        }
+        var seenDirs: [String] = [], seenFiles: [String] = []
+        let now = Date()  // 探索を始める前の時刻。これより後に変わったものがある印は、覚えない。
+        let native = compiledCode(packageDir: packageDir, root: root, dirs: &seenDirs, files: &seenFiles)
+        var dirStamps: [(String, FolderTreeIndex.Stamp)] = [], fileStamps: [(String, FolderTreeIndex.Stamp)] = []
+        var cacheable = true
+        for path in seenDirs {
+            guard let s = FolderTreeIndex.stamp(ofPath: path), FolderTreeIndex.isCacheable(s, now: now) else { cacheable = false; break }
+            dirStamps.append((path, s))
+        }
+        if cacheable {
+            for path in seenFiles {
+                guard let s = FolderTreeIndex.stamp(ofPath: path), FolderTreeIndex.isCacheable(s, now: now) else { cacheable = false; break }
+                fileStamps.append((path, s))
             }
         }
-        return Observed(version: (object["version"] as? String) ?? "", scripts: scripts, native: hasCompiledCode(packageDir: dir, root: root))
+        if cacheable {
+            nativeProbeLock.lock()
+            if nativeProbes.count >= 20_000 { nativeProbes.removeAll() }
+            nativeProbes[packageDir] = NativeProbe(native: native, dirs: dirStamps.map { (path: $0.0, stamp: $0.1) }, files: fileStamps.map { (path: $0.0, stamp: $0.1) })
+            nativeProbeLock.unlock()
+        }
+        return native
     }
 
     /// Looks a few levels into a package for `binding.gyp`, a native module or an executable. Bounded in depth,
     /// entries and magic-number reads, and never enters a nested `node_modules`.
     static func hasCompiledCode(packageDir: String, root: String) -> Bool {
+        var dirs: [String] = [], files: [String] = []
+        return compiledCode(packageDir: packageDir, root: root, dirs: &dirs, files: &files)
+    }
+
+    private static func compiledCode(packageDir: String, root: String, dirs: inout [String], files: inout [String]) -> Bool {
         var visited = 0
         var magicReads = 0
+        var seenDirs: [String] = [], seenFiles: [String] = []
+        defer { dirs = seenDirs; files = seenFiles }
         func walk(_ dir: String, depth: Int) -> Bool {
-            for entry in SafeScanFS.children(ofDirectory: dir, root: root) {
+            seenDirs.append(dir)
+            for entry in FolderTreeIndex.children(ofDirectory: dir, root: root) {
                 visited += 1
                 if visited > nativeScanMaxEntries { return false }
                 switch entry.kind {
@@ -314,6 +374,7 @@ extension PackageCveScriptScan {
                 case .regularFile:
                     let ext = (entry.name as NSString).pathExtension.lowercased()
                     if entry.name == "binding.gyp" || nativeFileExtensions.contains(ext) { return true }
+                    if ext.isEmpty { seenFiles.append(entry.path) }
                     if ext.isEmpty, entry.size >= 4096, magicReads < nativeMagicReadsPerPackage {
                         magicReads += 1
                         if startsLikeExecutable(entry.path) { return true }

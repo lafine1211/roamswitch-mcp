@@ -67,6 +67,7 @@ All files live in `Sources/roamswitch-mcp/`.
 | `PhpEnvironment.swift` | `RoamSwitch/PhpEnvironment.swift` |
 | `PhpEnvironmentAudit.swift` | `RoamSwitch/PhpEnvironmentAudit.swift` |
 | `PackageCveScriptScan.swift` | `RoamSwitch/PackageCveScriptScan.swift` |
+| `FolderTreeIndex.swift` | `RoamSwitch/FolderTreeIndex.swift` |
 | `NpmAuditSignatures.swift` | `RoamSwitch/NpmAuditSignatures.swift` |
 | `TyposquatGuard.swift` | `RoamSwitch/TyposquatGuard.swift` |
 | `MCPConfigAuditor.swift` | `RoamSwitch/MCPConfigAuditor.swift` |
