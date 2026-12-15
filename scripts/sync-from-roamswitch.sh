@@ -29,7 +29,7 @@ EOF
 # The source set the app's RoamSwitchMCPServer target compiles (project.yml).
 # `MCPServer.swift` lives in RoamSwitch/ (shared with the app target, so the
 # in-app test suite can reach it) — only `main.swift` is MCPServer-target-only.
-CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint WiFiSecurityMonitor \
+CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint TailnetRouteOverlap WiFiSecurityMonitor \
       ARPSpoofMonitor ListeningPortMonitor PortSecurityAuditor ServiceSignatures \
       ActiveVulnScan NmapNSE ActiveVulnCveMapData SecurityHealthChecker \
       LinkSafetyAuditor RoamSwitchKnowledgeBase \

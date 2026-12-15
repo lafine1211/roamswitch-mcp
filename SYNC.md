@@ -25,6 +25,7 @@ All files live in `Sources/roamswitch-mcp/`.
 | `AppLanguage.swift` | `RoamSwitch/AppLanguage.swift` |
 | `TrustedNetwork.swift` | `RoamSwitch/TrustedNetwork.swift` |
 | `GatewayFingerprint.swift` | `RoamSwitch/GatewayFingerprint.swift` |
+| `TailnetRouteOverlap.swift` | `RoamSwitch/TailnetRouteOverlap.swift` |
 | `WiFiSecurityMonitor.swift` | `RoamSwitch/WiFiSecurityMonitor.swift` |
 | `ARPSpoofMonitor.swift` | `RoamSwitch/ARPSpoofMonitor.swift` |
 | `ListeningPortMonitor.swift` | `RoamSwitch/ListeningPortMonitor.swift` |
