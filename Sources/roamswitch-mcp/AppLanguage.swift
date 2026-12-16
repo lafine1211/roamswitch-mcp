@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.15 (build 251).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -68,8 +68,15 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     /// `.standard`, the same domain: a suite named like the process's own bundle ID is refused by the system with a warning on every run.
     static let sharedDefaults: UserDefaults = preferencesDomain == Bundle.main.bundleIdentifier ? .standard : (UserDefaults(suiteName: preferencesDomain) ?? .standard)
 
+    /// Under the unit tests, what this process set last. The tests' domain (`preferencesDomain`) is one for every test run on the Mac, so
+    /// a run in another worktree at the same time changed the language under this one (a Korean text read where Japanese was set).
+    private static var setInThisTestProcess: AppLanguage?
+    /// The same check as `RuntimeEnvironment.isRunningUnitTests` (this file is in the MCP server's target too, which does not have it).
+    private static let underUnitTests = NSClassFromString("XCTestCase") != nil
+
     static var current: AppLanguage {
         get {
+            if underUnitTests, let own = setInThisTestProcess { return own }
             guard let raw = sharedDefaults.string(forKey: selectedLangKey),
                   let lang = AppLanguage(rawValue: raw) else {
                 return .system
@@ -77,6 +84,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
             return lang
         }
         set {
+            if underUnitTests { setInThisTestProcess = newValue }
             if newValue == .system {
                 sharedDefaults.removeObject(forKey: selectedLangKey)
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")

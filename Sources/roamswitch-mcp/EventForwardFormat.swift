@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.15 (build 251).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -419,12 +419,27 @@ enum FwdWebhookFormat {
         return host == "ntfy.sh" || host.hasSuffix(".ntfy.sh") || host.split(whereSeparator: { $0 == "." || $0 == "-" }).contains("ntfy")
     }
 
-    /// `json` or `text` for this URL: `auto` (or anything unknown) is text for an ntfy URL and JSON for the others.
+    /// The URL's query turns ntfy's message templating on: `tpl`, `template` or `x-template` (any case) with a value other than an
+    /// off value (`0`, `no`, `false`, empty). ntfy then refuses a plain-text body (400), so `auto` sends JSON there. The same rule
+    /// as RoamSwitch Server, Sensor and PulseGuard.
+    static func ntfyTemplating(_ url: String) -> Bool {
+        guard let q = url.firstIndex(of: "?") else { return false }
+        let query = url[url.index(after: q)...].split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return query.split(separator: "&").contains { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let key = parts[0].lowercased()
+            let value = parts.count > 1 ? parts[1].lowercased() : "yes"
+            return ["tpl", "template", "x-template"].contains(key) && !["", "0", "no", "false"].contains(value)
+        }
+    }
+
+    /// `json` or `text` for this URL: `auto` (or anything unknown) is text for an ntfy URL and JSON for the others, and for an
+    /// ntfy URL that turns templating on (`ntfyTemplating`).
     static func effective(_ setting: String, url: String) -> String {
         switch setting.trimmingCharacters(in: .whitespaces).lowercased() {
         case "json": return "json"
         case "text": return "text"
-        default: return isNtfyURL(url) ? "text" : "json"
+        default: return isNtfyURL(url) && !ntfyTemplating(url) ? "text" : "json"
         }
     }
 
