@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -44,20 +44,116 @@ enum ContainerVersionCheck {
 
     // MARK: - docker
 
-    /// Locates the `docker` CLI: Docker Desktop's own places first, then Homebrew, OrbStack, then `which` (a GUI app's PATH is short).
-    nonisolated static func dockerPath() -> String? {
-        let home = NSHomeDirectory()
-        let candidates = [
+    /// Where a `docker` CLI is usually installed, in the order tried. A GUI app's PATH is short, so the user's own places
+    /// (OrbStack, Docker Desktop's per-user folder, Colima, Rancher Desktop) are listed too.
+    nonisolated static func dockerCandidates(home: String) -> [String] {
+        [
             "/usr/local/bin/docker",
             "/opt/homebrew/bin/docker",
             "/Applications/Docker.app/Contents/Resources/bin/docker",
+            "\(home)/.docker/bin/docker",
             "\(home)/.orbstack/bin/docker",
+            "/Applications/OrbStack.app/Contents/MacOS/xbin/docker",
+            "\(home)/.colima/bin/docker",
+            "\(home)/.rd/bin/docker",
             "/usr/bin/docker",
         ]
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) { return found }
+    }
+
+    /// The sockets a Docker daemon listens on for a user, in the order tried (Docker Desktop, OrbStack, Colima, the classic path).
+    nonisolated static func dockerSocketCandidates(home: String) -> [String] {
+        [
+            "\(home)/.docker/run/docker.sock",
+            "\(home)/.orbstack/run/docker.sock",
+            "\(home)/.colima/default/docker.sock",
+            "\(home)/.rd/docker.sock",
+            "/var/run/docker.sock",
+        ]
+    }
+
+    /// The first existing socket of `dockerSocketCandidates`.
+    nonisolated static func dockerSocket(home: String = NSHomeDirectory(), exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String? {
+        dockerSocketCandidates(home: home).first(where: exists)
+    }
+
+    /// "No docker" is remembered for a few minutes: the guard asks every 20 seconds, and `which` can take up to 10.
+    final class NotFoundCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var at: Date?
+        func isFresh(now: Date, ttl: TimeInterval) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard let at else { return false }
+            return now.timeIntervalSince(at) < ttl && now >= at
+        }
+        func mark(now: Date) { lock.lock(); at = now; lock.unlock() }
+        func clear() { lock.lock(); at = nil; lock.unlock() }
+    }
+
+    nonisolated static let dockerNotFoundTTL: TimeInterval = 300
+    nonisolated static let sharedNotFound = NotFoundCache()
+
+    /// Locates the `docker` CLI: the usual places first (`dockerCandidates`), then `which`. A miss is cached for `dockerNotFoundTTL`.
+    nonisolated static func dockerPath(home: String = NSHomeDirectory(), now: Date = Date(), cache: NotFoundCache = sharedNotFound,
+                                       isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+                                       which: () -> String? = {
         guard let r = TimedProcess.run("/usr/bin/which", ["docker"], timeout: 10), !r.timedOut else { return nil }
         let out = r.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (!out.isEmpty && FileManager.default.isExecutableFile(atPath: out)) ? out : nil
+        return out.isEmpty ? nil : out
+    }) -> String? {
+        if let found = dockerCandidates(home: home).first(where: isExecutable) { cache.clear(); return found }
+        if cache.isFresh(now: now, ttl: dockerNotFoundTTL) { return nil }
+        if let w = which(), isExecutable(w) { cache.clear(); return w }
+        cache.mark(now: now)
+        return nil
+    }
+
+    /// Whether a failed `docker` call is worth one more try with `DOCKER_HOST` at a user-location socket. Not when the first call
+    /// timed out (a second wait would double it), when no such socket exists, or when the caller chose a daemon itself
+    /// (`DOCKER_HOST` or `DOCKER_CONTEXT`).
+    nonisolated static func shouldRetryWithSocket(firstTimedOut: Bool, environment: [String: String], socket: String?) -> Bool {
+        guard !firstTimedOut, socket != nil else { return false }
+        return environment["DOCKER_HOST"] == nil && environment["DOCKER_CONTEXT"] == nil
+    }
+
+    /// Runs `docker` with `arguments`. When it fails and a Docker socket exists in a user location the CLI's default context may miss
+    /// (Colima without a context, OrbStack or Docker Desktop with the classic path absent), it is run once more with `DOCKER_HOST`
+    /// pointing at that socket (see `shouldRetryWithSocket`).
+    nonisolated static func runDocker(_ docker: String, _ arguments: [String], timeout: TimeInterval) -> TimedProcess.Result? {
+        let first = TimedProcess.run(docker, arguments, timeout: timeout)
+        if let first, first.succeeded { return first }
+        let env = ProcessInfo.processInfo.environment
+        guard shouldRetryWithSocket(firstTimedOut: first?.timedOut ?? false, environment: env, socket: dockerSocket()),
+              let sock = dockerSocket() else { return first }
+        var withHost = env
+        withHost["DOCKER_HOST"] = "unix://" + sock
+        return TimedProcess.run(docker, arguments, environment: withHost, timeout: timeout) ?? first
+    }
+
+    private nonisolated(unsafe) static var streamingEnvCache: (at: Date, env: [String: String]?)?
+    private nonisolated static let streamingEnvLock = NSLock()
+    nonisolated static let streamingEnvTTL: TimeInterval = 120
+
+    /// The environment for a long-running docker call (`docker save`): `DOCKER_HOST` set to a user-location socket only when the default
+    /// does not answer. nil means: use the process's own environment. Resolved once per `streamingEnvTTL` (an image scan saves many
+    /// images in a row), not with a `docker version` before each one.
+    nonisolated static func dockerEnvironmentForStreaming(_ docker: String, now: Date = Date()) -> [String: String]? {
+        streamingEnvLock.lock()
+        if let c = streamingEnvCache, now >= c.at, now.timeIntervalSince(c.at) < streamingEnvTTL { streamingEnvLock.unlock(); return c.env }
+        streamingEnvLock.unlock()
+        let resolved = resolveStreamingEnvironment(docker)
+        streamingEnvLock.lock(); streamingEnvCache = (now, resolved); streamingEnvLock.unlock()
+        return resolved
+    }
+
+    private nonisolated static func resolveStreamingEnvironment(_ docker: String) -> [String: String]? {
+        let first = TimedProcess.run(docker, ["version", "--format", "{{.Server.Version}}"], timeout: 10)
+        if let first, first.succeeded { return nil }
+        let env = ProcessInfo.processInfo.environment
+        guard shouldRetryWithSocket(firstTimedOut: first?.timedOut ?? false, environment: env, socket: dockerSocket()),
+              let sock = dockerSocket() else { return nil }
+        var withHost = env
+        withHost["DOCKER_HOST"] = "unix://" + sock
+        return withHost
     }
 
     /// Docker Desktop that is starting or stuck leaves `docker` waiting on its socket: ended with what it started when time is up.
@@ -65,20 +161,20 @@ enum ContainerVersionCheck {
 
     nonisolated static func running() -> Result<[Container], Unavailable> {
         guard let docker = dockerPath() else { return .failure(.noDocker) }
-        guard let ps = TimedProcess.run(docker, ["ps", "-q", "--no-trunc"], timeout: dockerTimeout), ps.succeeded else {
+        guard let ps = runDocker(docker, ["ps", "-q", "--no-trunc"], timeout: dockerTimeout), ps.succeeded else {
             return .failure(.notAnswering)
         }
         let ids = ps.stdoutText.split(whereSeparator: { $0 == "\n" || $0 == " " || $0 == "\t" || $0 == "\r" })
             .map(String.init).filter { !$0.isEmpty && $0.allSatisfy { $0.isHexDigit } }.prefix(200)
         if ids.isEmpty { return .success([]) }
-        guard let insp = TimedProcess.run(docker, ["inspect", "--type", "container"] + ids, timeout: dockerTimeout), insp.succeeded else {
+        guard let insp = runDocker(docker, ["inspect", "--type", "container"] + ids, timeout: dockerTimeout), insp.succeeded else {
             return .failure(.notAnswering)
         }
         var list = parseInspect(insp.stdout)
         // When each image was built: one more read-only call. A failure leaves it blank.
         let imageIDs = Array(Set(list.map(\.imageID).filter { $0.hasPrefix("sha256:") && $0.dropFirst(7).allSatisfy { $0.isHexDigit } })).sorted()
         if !imageIDs.isEmpty,
-           let img = TimedProcess.run(docker, ["image", "inspect", "--format", "{{.Id}} {{.Created}}"] + imageIDs, timeout: dockerTimeout) {
+           let img = runDocker(docker, ["image", "inspect", "--format", "{{.Id}} {{.Created}}"] + imageIDs, timeout: dockerTimeout) {
             for line in img.stdoutText.split(separator: "\n") {
                 let pair = line.split(separator: " ", maxSplits: 1).map(String.init)
                 guard pair.count == 2 else { continue }

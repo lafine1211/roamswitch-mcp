@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -41,6 +41,8 @@ enum ESPurpose {
     static let usbMount = "usbMount"
     /// AUTH_OPEN (writes), AUTH_UNLINK, AUTH_RENAME and AUTH_TRUNCATE under the protected folders: the pre-write vault (`VaultPurpose`).
     static let vault = "vault"
+    /// AUTH_OPEN (writes), AUTH_UNLINK, AUTH_RENAME and AUTH_TRUNCATE of the programs of one open question: the copies before consent (`ScopedCopyPurpose`).
+    static let scopedCopy = "scopedCopy"
     /// AUTH_RENAME under the entropy guard's folders only, answered at once with allow: says whether a file was at a rename's
     /// destination, for the guard's line (`RenameDestPurpose`, `RenameDestTable`).
     static let renameDest = "renameDest"

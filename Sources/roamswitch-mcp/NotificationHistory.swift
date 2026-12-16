@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -46,6 +46,8 @@ public enum NotificationHistory {
     private static let appDomain: UserDefaults = {
         var name = "com.tetsuharu.RoamSwitch"
         if NSClassFromString("XCTestCase") != nil, let host = Bundle.main.bundleIdentifier { name = host }
+        // The process's own bundle ID as a suite name is refused with a warning (the app and its command line): `.standard` is that domain.
+        if name == Bundle.main.bundleIdentifier { return .standard }
         return UserDefaults(suiteName: name) ?? .standard
     }()
 

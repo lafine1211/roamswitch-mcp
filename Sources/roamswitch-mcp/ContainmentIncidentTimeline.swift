@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -79,6 +79,9 @@ public enum ContainmentIncidentSource: String, Codable {
     /// The Mac counterpart of the Linux edition's `Persistence`, and like it a sign for `DevicePosture`. The callers
     /// pass the technique. Added additively, same as the cases above.
     case persistence
+    /// `TailnetOverlapWatcher`: a Tailscale subnet route overlaps this Mac's LAN, or this Mac advertises its own LAN.
+    /// A network change, never an attack: not mapped to an ATT&CK technique. Added additively, same as the cases above.
+    case tailnetRoute
 }
 
 /// What a ransomware canary actually observed, as a stable identifier —
@@ -610,7 +613,7 @@ public enum ContainmentIncidentTimeline {
         case .rmmInstallerUnofficialSource:
             return "T1219" // Remote Access Software — current callers always pass this explicitly anyway
         case .runtimeThreat, .portAnomaly, .clickFix, .execRecorder, .vulnerabilityAcceptance, .criticalPathFim, .forensicCapture,
-             .persistence:
+             .persistence, .tailnetRoute:
             // XProtect/Gatekeeper/port-anomaly summaries don't carry a
             // Falco-style rule name to pattern-match on macOS, so this
             // stays unmapped rather than guessing.
@@ -643,6 +646,13 @@ public enum ContainmentSummaryText {
     }
     public static func networkSettingsChanged(savedDNSOnly: Bool) -> ContainmentSummaryCode {
         ContainmentSummaryCode(savedDNSOnly ? "network_settings.saved_dns_added" : "network_settings.changed")
+    }
+    public static func tailnetRouteDiverted(overlap: String, peer: String) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("tailnet_route.diverted", ["overlap": overlap, "peer": peer])
+    }
+    public static let tailnetRouteCleared = ContainmentSummaryCode("tailnet_route.cleared")
+    public static func tailnetRouteAdvertised(route: String) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("tailnet_route.advertised", ["route": route])
     }
     public static let portScanSaturated = ContainmentSummaryCode("port_scan.saturated")
     public static func portScanIncoming(source: String) -> ContainmentSummaryCode {
@@ -857,6 +867,9 @@ public enum ContainmentSummaryText {
             return f("脆弱性の受容が期限切れになりました: %@ %@ の %@。再び要対応として表示します。受容した理由: %@", ["package", "version", "cve", "reason"])
         case "network_settings.changed": return loc("ネットワーク設定の変化を検知(DNS・ルーター・プロキシ)", localeCode: lang)
         case "network_settings.saved_dns_added": return loc("保存されたDNSサーバーに、新しいものが加わりました", localeCode: lang)
+        case "tailnet_route.diverted": return f("LAN宛て(%1$@)の通信が、Tailscaleの端末「%2$@」が広報する経路を通っています", ["overlap", "peer"])
+        case "tailnet_route.cleared": return loc("LAN宛ての通信が、Tailscale経由ではなくなりました", localeCode: lang)
+        case "tailnet_route.advertised": return f("このMacが、自分のLANをTailscaleのサブネットルート(%@)として広報しています", ["route"])
         case "port_scan.saturated": return loc("SYNの大量受信で、ポートスキャンの検知が飽和しました", localeCode: lang)
         case "port_scan.incoming": return f("着信ポートスキャンを検知: %@", ["source"])
         case "air_gap.degraded": return loc("Air-Gapを全遮断から縮退モードへ移行（原因の解消を確認できなかったため）", localeCode: lang)

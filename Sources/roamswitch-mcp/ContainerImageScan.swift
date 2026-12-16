@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -283,6 +283,7 @@ enum ContainerImageScan {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: docker)
         p.arguments = ["save", image]
+        if let env = ContainerVersionCheck.dockerEnvironmentForStreaming(docker) { p.environment = env }
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice

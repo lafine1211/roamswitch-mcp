@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -568,10 +568,13 @@ protocol OverlayExposureSource {
     func programNames() -> Set<String>?
     /// The access rules this device received; nil when they cannot be read with certainty.
     func packetFilter() -> OverlayExposure.ReceivedRules?
+    /// Subnet routes that overlap this Mac's LAN (`TailnetRouteOverlap`); nil when not read.
+    func tailnetOverlap() -> TailnetRouteOverlap.Report?
 }
 
 extension OverlayExposureSource {
     func packetFilter() -> OverlayExposure.ReceivedRules? { nil }
+    func tailnetOverlap() -> TailnetRouteOverlap.Report? { nil }
 }
 
 struct SystemOverlayExposureSource: OverlayExposureSource {
@@ -594,6 +597,10 @@ struct SystemOverlayExposureSource: OverlayExposureSource {
             cli: cli,
             socketArgs: cli.map { OverlayExposure.socketArgs(cli: $0, exists: exists) } ?? [],
             run: run)
+    }
+
+    func tailnetOverlap() -> TailnetRouteOverlap.Report? {
+        TailnetRouteOverlap.read(exists: exists, run: run).report
     }
 
     func programNames() -> Set<String>? {

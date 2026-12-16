@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -991,8 +991,33 @@ final class SecurityHealthChecker {
                 if !prefs.advertisedSubnets.isEmpty { parts.append(loc("Subnetを広報中")) }
                 if prefs.runSSH { parts.append(loc("Tailscale SSHが有効")) }
             }
+            let overlap = overlaySource.tailnetOverlap()
+            if let overlap {
+                if let f = overlap.diverted.first {
+                    parts.append(locFormat("⚠️ LAN(%@)宛ての通信がTailscale経由です", f.overlap.text))
+                    detail += "\n" + overlap.diverted.map {
+                        locFormat("%1$@ 宛ての通信が、このMacのLANではなく、Tailscaleの端末「%2$@」が広報する経路(%3$@)を通っています。同じLANの機器から、このMacへつながらないことがあります。", $0.overlap.text, $0.peer, $0.peerRoute.text)
+                    }.joined(separator: "\n")
+                }
+                if !overlap.overlapOnly.isEmpty {
+                    parts.append(loc("LANと重なるTailscaleの経路あり (通信はLANのまま)"))
+                    detail += "\n" + overlap.overlapOnly.map {
+                        locFormat("Tailscaleの端末「%1$@」が広報する %2$@ は、このMacのLAN %3$@ と重なります。通信はLANのままです。ただし、相手の端末がこのLANより細かい範囲(長いプレフィックス)を広報すると、そちらが優先され、LAN宛ての通信がTailscale経由になることがあります。", $0.peer, $0.peerRoute.text, $0.lan.text)
+                    }.joined(separator: "\n")
+                }
+                if !overlap.advertising.isEmpty {
+                    parts.append(loc("このMacのLANをTailscaleに広報中"))
+                }
+            }
             statusText = parts.joined(separator: " / ")
             var advice: [String] = []
+            if let f = overlap?.diverted.first {
+                advice.append(locFormat("「Use Tailscale subnets」(Tailscaleのメニュー)をオフにするか、`tailscale set --accept-routes=false` を実行してください。または「%@」側で、このLANの広報を止めてください。", f.peer))
+                advice.append(locFormat("確認には `route -n get %@` と `tailscale status --json` を使えます。", f.probe))
+            }
+            if overlap?.advertising.isEmpty == false {
+                advice.append(loc("広報が不要なら `tailscale set --advertise-routes=` で止めてください。必要なら、同じLANにいる端末で、Tailscaleのサブネットルートの受け入れ(`tailscale set --accept-routes=false`)をオフにしてください。"))
+            }
             if !r.riskyPorts.isEmpty {
                 advice.append(loc("`sudo tailscale set --shields-up` を実行すると、tailnetからこのMacへの受信を遮断できます。このMacから他の端末への接続は、そのまま使えます。受信が必要なら、不要なポートの待ち受けを止めてください。"))
             }

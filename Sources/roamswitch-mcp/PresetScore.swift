@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -90,7 +90,7 @@ enum PresetScore {
         let remaining = result.off.count
         let status = remaining == 0
             ? String(format: loc("%@: 最大セキュリティと同じ保護がオンです"), name)
-            : String(format: loc("%@: 最大セキュリティまであと %d 個"), name, remaining)
+            : locFormat("%@: 最大セキュリティまであと %d 個", name, remaining)
         let detail = remaining == 0
             ? loc("点数には、設定のプリセットで切り替わる保護も入っています。理想は最大セキュリティです。")
             : loc("点数には、設定のプリセットで切り替わる保護も入っています。理想は最大セキュリティです。オフの保護は次のとおりです。")

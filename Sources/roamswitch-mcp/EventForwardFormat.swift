@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -388,11 +388,93 @@ enum FwdCurl {
     /// curl config for the structured webhook POST. The URL (which may embed a token) and the HMAC
     /// signature live in this config (stdin), never in argv. Only http(s) is allowed, and no redirect is
     /// followed, so a typed URL cannot make curl read `file://` or speak another protocol.
-    static func webhookConfig(url: String, body: String, secret: Data?) -> String {
-        var cfg = "request = \"POST\"\nproto = \"=http,https\"\nurl = \(quote(url))\nheader = \"Content-Type: application/json\"\nheader = \"User-Agent: roamswitch-forward\"\nsilent\noutput = \"/dev/null\"\nwrite-out = \"%{http_code}\"\ndata = \(quote(body))\n"
+    static func webhookConfig(url: String, body: String, secret: Data?, contentType: String = "application/json", extraHeaders: [String] = []) -> String {
+        var cfg = "request = \"POST\"\nproto = \"=http,https\"\nurl = \(quote(url))\nheader = \(quote("Content-Type: " + contentType))\nheader = \"User-Agent: roamswitch-forward\"\n"
+        for h in extraHeaders { cfg += "header = \(quote(h))\n" }
+        cfg += "silent\noutput = \"/dev/null\"\nwrite-out = \"%{http_code}\"\ndata = \(quote(body))\n"
         if let k = secret {
             cfg += "header = \(quote("X-RoamSwitch-Signature: " + FwdFormat.signature(key: k, body: Data(body.utf8))))\n"
         }
         return cfg
     }
+}
+
+// MARK: - Webhook body format
+
+/// The format of the webhook body, the same values and default as the Linux Server, the Sensor and PulseGuard: `auto` (plain text for an
+/// ntfy URL, JSON for any other), `json`, `text`.
+enum FwdWebhookFormat {
+    static let values = ["auto", "json", "text"]
+    static let defaultValue = "auto"
+    /// ntfy's message size limit (4096 bytes). A longer message becomes an attachment there.
+    static let ntfyMessageLimit = 4096
+
+    /// An ntfy server: ntfy.sh (or a subdomain), or a host that has "ntfy" as a whole label, or a part of one split at `-`
+    /// (a self-hosted ntfy.example.org, push-ntfy.lan).
+    static func isNtfyURL(_ url: String) -> Bool {
+        let rest = url.range(of: "://").map { String(url[$0.upperBound...]) } ?? url
+        var host = String(rest.split(omittingEmptySubsequences: false, whereSeparator: { "/?#".contains($0) }).first ?? "")
+        if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
+        host = (host.split(separator: ":", omittingEmptySubsequences: false).first.map(String.init) ?? "").lowercased()
+        return host == "ntfy.sh" || host.hasSuffix(".ntfy.sh") || host.split(whereSeparator: { $0 == "." || $0 == "-" }).contains("ntfy")
+    }
+
+    /// `json` or `text` for this URL: `auto` (or anything unknown) is text for an ntfy URL and JSON for the others.
+    static func effective(_ setting: String, url: String) -> String {
+        switch setting.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "json": return "json"
+        case "text": return "text"
+        default: return isNtfyURL(url) ? "text" : "json"
+        }
+    }
+
+    /// The title line, then the message.
+    static func text(_ ev: FwdEvent) -> String {
+        let what = ev.rule.isEmpty ? ev.source : ev.rule
+        let title = "[\(ev.host)] RoamSwitch \(ev.severity.rawValue.uppercased()): \(what)"
+        return cut(fwdEscapeControlsKeepingNewlines(title) + "\n" + fwdEscapeControlsKeepingNewlines(ev.summary), limit: ntfyMessageLimit)
+    }
+
+    /// `body` cut to `limit` bytes: whole lines while they fit, then "\n…".
+    static func cut(_ body: String, limit: Int) -> String {
+        let bytes = Array(body.utf8)
+        if bytes.count <= limit { return body }
+        let more = "\n…"
+        var end = limit - more.utf8.count
+        while end > 0 && (bytes[end] & 0xC0) == 0x80 { end -= 1 }
+        let head = bytes[..<end]
+        let cutAt = head.lastIndex(of: 0x0A).flatMap { $0 > 0 ? $0 : nil } ?? end
+        return String(decoding: bytes[..<cutAt], as: UTF8.self) + more
+    }
+
+    /// ntfy's priority and tag for a severity: critical 5 `rotating_light`, high 4 `warning`, the rest 3 `information_source`.
+    static func ntfyPriorityAndTag(_ s: FwdSeverity) -> (priority: Int, tag: String) {
+        switch s {
+        case .critical: return (5, "rotating_light")
+        case .high: return (4, "warning")
+        case .medium, .low, .info: return (3, "information_source")
+        }
+    }
+
+    /// The content type, the body and the extra headers of one webhook POST.
+    static func payload(_ ev: FwdEvent, setting: String, url: String) -> (contentType: String, body: String, headers: [String]) {
+        let isText = effective(setting, url: url) == "text"
+        var headers: [String] = []
+        if isNtfyURL(url) {
+            let p = ntfyPriorityAndTag(ev.severity)
+            headers = ["Priority: \(p.priority)", "Tags: \(p.tag)"]
+        }
+        return isText ? ("text/plain; charset=utf-8", text(ev), headers) : ("application/json", FwdFormat.json(ev), headers)
+    }
+}
+
+/// Control characters other than the line break are written out as in the syslog message; the message keeps its own lines.
+func fwdEscapeControlsKeepingNewlines(_ s: String) -> String {
+    var out = ""
+    for u in s.unicodeScalars {
+        if u == "\n" { out.unicodeScalars.append(u) }
+        else if u.value < 0x20 || u.value == 0x7F { out += " " }
+        else { out.unicodeScalars.append(u) }
+    }
+    return out
 }

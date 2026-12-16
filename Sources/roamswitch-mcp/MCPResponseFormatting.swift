@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1970,6 +1970,7 @@ public enum MCPResponseFormatting {
         case .forensicCapture: return loc("証拠バンドルの保存")
         case .rmmInstallerUnofficialSource: return loc("リモートアクセスツールの非公式配布元検知")
         case .persistence: return loc("自動起動の登録の検知")
+        case .tailnetRoute: return loc("Tailscaleの経路とLANの重なり")
         }
     }
 

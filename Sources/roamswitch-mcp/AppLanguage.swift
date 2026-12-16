@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.13 (build 249).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.14 (build 250).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -64,7 +64,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         guard NSClassFromString("XCTestCase") != nil, let host = Bundle.main.bundleIdentifier, host != own else { return own }
         return host
     }()
-    static let sharedDefaults = UserDefaults(suiteName: preferencesDomain) ?? .standard
+    /// A process whose own bundle ID is the domain (the app, and the command `RoamSwitch frozen …`, which is the app's executable) reads it as
+    /// `.standard`, the same domain: a suite named like the process's own bundle ID is refused by the system with a warning on every run.
+    static let sharedDefaults: UserDefaults = preferencesDomain == Bundle.main.bundleIdentifier ? .standard : (UserDefaults(suiteName: preferencesDomain) ?? .standard)
 
     static var current: AppLanguage {
         get {
