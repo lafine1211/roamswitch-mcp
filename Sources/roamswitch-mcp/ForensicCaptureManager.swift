@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.15 (build 251).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -546,9 +546,18 @@ enum ForensicChain {
         close(fd)
     }
 
+    /// Whether the part after the last newline is a whole line of the chain (five fields, the last a hash), not the rest
+    /// of a line a power cut stopped (see `AppendLine.wholeLinesLength`).
+    static func isWholeLine(_ rest: Data) -> Bool {
+        let f = rest.split(separator: 0x20, omittingEmptySubsequences: false)
+        return f.count == 5 && f[4].count == 64 && f[4].allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) || (0x41...0x46).contains($0) }
+    }
+
     static func load(root: URL) -> Loaded {
         var loaded = Loaded()
-        guard let text = try? String(contentsOf: root.appendingPathComponent(fileName), encoding: .utf8) else { return loaded }
+        guard let data = try? Data(contentsOf: root.appendingPathComponent(fileName)) else { return loaded }
+        // The rest of a line a power cut stopped, after the last newline, is not a line of the chain.
+        guard let text = String(data: data.prefix(AppendLine.wholeLinesLength(data, isWhole: isWholeLine)), encoding: .utf8) else { return loaded }
         var prev = genesis
         for line in text.split(separator: "\n") {
             let f = line.split(separator: " ").map(String.init)
@@ -599,6 +608,8 @@ enum ForensicChain {
     @discardableResult
     static func record(root: URL, bundleName: String, capturedAt: String, manifestData: Data,
                        startMark: Bool = true, logToSystem: Bool = true) -> Bool {
+        // A line whose write a power cut stopped was never anchored: the new line follows the last whole one.
+        AppendLine.cutTornTail(of: root.appendingPathComponent(fileName), isWhole: isWholeLine)
         let loaded = load(root: root)
         // A broken chain is not extended silently: the new line would hide where it broke.
         guard loaded.chainOK else { return false }
@@ -622,11 +633,10 @@ enum ForensicChain {
         if !FileManager.default.fileExists(atPath: url.path) {
             guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return false }
         }
-        guard let handle = try? FileHandle(forWritingTo: url) else { return false }
+        guard let handle = try? FileHandle(forUpdating: url) else { return false }
         defer { try? handle.close() }
         do {
-            try handle.seekToEnd()
-            try handle.write(contentsOf: Data(text.utf8))
+            try AppendLine.append(Data(text.utf8), to: handle)
             try handle.synchronize()
         } catch { return false }
         if logToSystem {

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.15 (build 251).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -260,10 +260,9 @@ public final class LinkFilterEngine {
         let line = Self.eventLine(epoch: Int(Date().timeIntervalSince1970), kind: kind, host: host, reason: reason?.rawValue, sourceApp: sourceApp)
         guard let data = line.data(using: .utf8) else { return }
 
-        if let h = try? FileHandle(forWritingTo: eventsURL) {
+        if let h = try? FileHandle(forUpdating: eventsURL) {
             defer { try? h.close() }
-            _ = try? h.seekToEnd()
-            try? h.write(contentsOf: data)
+            try? AppendLine.append(data, to: h)
         } else {
             try? data.write(to: eventsURL)
             try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o644)],

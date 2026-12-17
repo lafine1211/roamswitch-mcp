@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.15 (build 251).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -139,11 +139,12 @@ public final class ActionJournal {
         line.append(0x0A)
         let dir = (path as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == expectedOwner, (st.st_mode & 0o022) == 0 else { return }
+        line = AppendLine.prefixed(line, fd: fd)
         _ = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         _ = fsync(fd)
         if Int(st.st_size) + line.count > Self.compactAboveBytes { compactLocked() }

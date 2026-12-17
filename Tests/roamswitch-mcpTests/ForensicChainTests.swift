@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.15 (build 251). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.16 (build 252). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -32,6 +32,35 @@ final class ForensicChainTests: XCTestCase {
 
     private func integrity(_ root: URL) -> [String: String] {
         Dictionary(uniqueKeysWithValues: ForensicCaptureManager.listBundles(root: root).map { (($0.bundleDir as NSString).lastPathComponent, $0.integrity) })
+    }
+
+    /// A power cut while a line was written leaves its rest (NUL bytes or half a line) at the end. That line was never
+    /// anchored: the chain reads as it was before it, and the next bundle's line follows the last whole one. A line
+    /// edited before the end still breaks the chain.
+    func testTheRestOfALineAPowerCutStoppedIsNotPartOfTheChain() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeBundle("20261020T000000Z-a", in: root, startMark: true)
+        let log = root.appendingPathComponent(ForensicChain.fileName)
+        let whole = try Data(contentsOf: log)
+        for rest in [Data(repeating: 0, count: 300), Data("2026-10-20T00:01:00Z 20261020T000100Z-b ab".utf8)] {
+            try (whole + rest).write(to: log)
+            let loaded = ForensicChain.load(root: root)
+            XCTAssertTrue(loaded.chainOK)
+            XCTAssertEqual(loaded.entries.count, 2)
+        }
+        try makeBundle("20261020T000100Z-b", in: root, capturedAt: "2026-10-20T00:01:00Z")
+        let after = ForensicChain.load(root: root)
+        XCTAssertTrue(after.chainOK)
+        XCTAssertEqual(after.entries.map(\.bundle).suffix(2), ["20261020T000000Z-a", "20261020T000100Z-b"])
+        XCTAssertEqual(try Data(contentsOf: log).prefix(whole.count), whole, "the lines before are never touched")
+        XCTAssertEqual(integrity(root), ["20261020T000000Z-a": "verified", "20261020T000100Z-b": "verified"])
+        // A damaged line that is not the last one still breaks the chain.
+        let text = try String(contentsOf: log, encoding: .utf8)
+        var lines = text.split(separator: "\n").map(String.init)
+        lines[1] = String(lines[1].prefix(20))
+        try (lines.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+        XCTAssertFalse(ForensicChain.load(root: root).chainOK)
     }
 
     func testAnUntouchedChainVerifiesEveryBundle() throws {
