@@ -60,7 +60,7 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint TailnetRouteOver
 SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree ExecReadAPI \
         CryptoSecretDetection SafeScanFS HeavyScanThrottle ExecCommandMasker LinkFilterEngine SSHGuardCore GuardReaderHealth StrictJSON WatchdogAgentState PFSystemAnchors \
         NotificationHistory NotificationText SensorFindingTextKeys StoredRecordRead WatchdogMessages \
-        AtomicFile ProtectedSettingsFile ProgramIdentity ActionJournal CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
+        AtomicFile ProtectedSettingsFile ProgramIdentity ActionJournal AppendLine CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
         ESExtensionStatus ESGuardRouteState PacketPreroll \
         ChildProcessTree ESDropAccounting FileActorModel LinkEventsMirror TimedProcess \
         SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist BeaconPeriodicity OutboundScanTracker)

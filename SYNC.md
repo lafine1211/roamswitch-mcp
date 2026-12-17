@@ -153,6 +153,7 @@ All files live in `Sources/roamswitch-mcp/`.
 | `ProtectedSettingsFile.swift` | `Shared/ProtectedSettingsFile.swift` (from `Shared/`) |
 | `ProgramIdentity.swift` | `Shared/ProgramIdentity.swift` (from `Shared/`) |
 | `ActionJournal.swift` | `Shared/ActionJournal.swift` (from `Shared/`) |
+| `AppendLine.swift` | `Shared/AppendLine.swift` (from `Shared/`) |
 | `MCPCompanionTools.swift` | `RoamSwitch/MCPCompanionTools.swift` |
 | `CriticalPathFimTargets.swift` | `Shared/CriticalPathFimTargets.swift` (from `Shared/`) |
 | `LinkGuardHosts.swift` | `Shared/LinkGuardHosts.swift` (from `Shared/`) |
