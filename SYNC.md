@@ -132,6 +132,9 @@ All files live in `Sources/roamswitch-mcp/`.
 | `HeavyScanThrottle.swift` | `Shared/HeavyScanThrottle.swift` (from `Shared/`) |
 | `ExecCommandMasker.swift` | `Shared/ExecCommandMasker.swift` (from `Shared/`) |
 | `LinkFilterEngine.swift` | `Shared/LinkFilterEngine.swift` (from `Shared/`) |
+| `LinkWarnHold.swift` | `Shared/LinkWarnHold.swift` (from `Shared/`) |
+| `ProcArgsRead.swift` | `Shared/ProcArgsRead.swift` (from `Shared/`) |
+| `UserPFConf.swift` | `Shared/UserPFConf.swift` (from `Shared/`) |
 | `SSHGuardCore.swift` | `Shared/SSHGuardCore.swift` (from `Shared/`) |
 | `GuardReaderHealth.swift` | `Shared/GuardReaderHealth.swift` (from `Shared/`) |
 | `StrictJSON.swift` | `Shared/StrictJSON.swift` (from `Shared/`) |

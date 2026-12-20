@@ -58,7 +58,7 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint TailnetRouteOver
 
 # Sources that live in the app's Shared/ folder (also compiled into the helper).
 SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree ExecReadAPI \
-        CryptoSecretDetection SafeScanFS HeavyScanThrottle ExecCommandMasker LinkFilterEngine SSHGuardCore GuardReaderHealth StrictJSON WatchdogAgentState PFSystemAnchors \
+        CryptoSecretDetection SafeScanFS HeavyScanThrottle ExecCommandMasker LinkFilterEngine LinkWarnHold ProcArgsRead UserPFConf SSHGuardCore GuardReaderHealth StrictJSON WatchdogAgentState PFSystemAnchors \
         NotificationHistory NotificationText SensorFindingTextKeys StoredRecordRead WatchdogMessages \
         AtomicFile ProtectedSettingsFile ProgramIdentity ActionJournal AppendLine CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
         ESExtensionStatus ESGuardRouteState PacketPreroll \
