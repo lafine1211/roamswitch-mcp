@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -88,6 +88,9 @@ public enum ProtectedSettingsFile {
         "RoamSwitch.OutboundScanWatch.ExcludePrograms": .stringArray,
         // The credential-file watch's allowed readers.
         "RoamSwitch.CredentialFileWatch.Allow": .stringArray,
+        // What the credential-file notice's button allowed (one program, one file) and the notices it may still be pressed on.
+        "RoamSwitch.CredentialFileWatch.AllowPairsV1": .data,
+        "RoamSwitch.CredentialFileWatch.AllowNoticeLedgerV1": .data,
         // The beacon watch's muted programs ("stop these notices" and the typed exclusions).
         "RoamSwitch.BeaconPeriodicityWatch.Exclusions": .data,
         // The browser-credential watch's excepted programs ("stop these notices" and the typed exceptions).

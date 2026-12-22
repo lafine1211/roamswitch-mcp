@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -22,12 +22,14 @@ enum PFSystemAnchors {
 
     /// `set skip on lo0` の行の直後に足す(pf はオプション、整形、変換、フィルターの順に書く)。その行がなければ先頭に足す。
     /// すでに `nat-anchor "com.apple/*"` を含む規則には足さない。
-    static func inserting(into rules: String) -> String {
+    /// `user`: the person's own `/etc/pf.conf` (`UserPFConf`), taken over in pf's section order; nil gives the four stock calls only.
+    static func inserting(into rules: String, user: UserPFConf? = nil) -> String {
         if rules.contains("nat-anchor \"com.apple/*\"") { return rules }
+        let head = user?.header() ?? preamble
         let skip = "set skip on lo0\n"
         if let r = rules.range(of: skip) {
-            return rules.replacingCharacters(in: r, with: skip + preamble)
+            return rules.replacingCharacters(in: r, with: skip + head)
         }
-        return preamble + rules
+        return head + rules
     }
 }

@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.16 (build 252). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
 
 import XCTest
 

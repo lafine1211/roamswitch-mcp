@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -73,6 +73,38 @@ enum RansomwareSnapshotFailureStore {
     }
 }
 
+/// The result of checking the recovery snapshots (`SnapshotVerificationRecord`), kept in the preferences like the failure above, so
+/// the recovery window, the notices and the MCP tool (a separate process) agree. Its own key: nothing else reads or writes it.
+enum RansomwareSnapshotVerificationStore {
+    static let key = "RoamSwitch.RansomwareSnapshots.VerificationV1"
+    static let sentinelHistoryKey = "RoamSwitch.RansomwareSnapshots.SentinelHistoryV1"
+
+    private static func encoder() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970; return e }
+    private static func decoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return d }
+
+    static func read(defaults: UserDefaults) -> SnapshotVerificationRecord? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? decoder().decode(SnapshotVerificationRecord.self, from: data)
+    }
+
+    static func write(_ record: SnapshotVerificationRecord, defaults: UserDefaults) {
+        if let data = try? encoder().encode(record) { defaults.set(data, forKey: key) }
+    }
+
+    static func clear(defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+
+    /// The marker files RoamSwitch has written (when, nonce), oldest first. Only the app reads it; the MCP tool never does.
+    static func readSentinelHistory(defaults: UserDefaults) -> [SnapshotSentinelGeneration] {
+        guard let data = defaults.data(forKey: sentinelHistoryKey) else { return [] }
+        return (try? decoder().decode([SnapshotSentinelGeneration].self, from: data)) ?? []
+    }
+
+    static func writeSentinelHistory(_ history: [SnapshotSentinelGeneration], defaults: UserDefaults) {
+        let kept = Array(history.sorted { $0.createdAt < $1.createdAt }.suffix(SnapshotVerificationPolicy.maxSentinelGenerations))
+        if let data = try? encoder().encode(kept) { defaults.set(data, forKey: sentinelHistoryKey) }
+    }
+}
+
 /// Minimal, dependency-free reader of `RansomwareSnapshotManager`'s state for
 /// `RoamSwitchMCPServer` (same convention as `CanaryStatusReader`: the keys are
 /// duplicated rather than shared). Read-only: it never creates, deletes or
@@ -90,6 +122,8 @@ enum RansomwareSnapshotStatusReader {
         let lastFailure: RansomwareSnapshotFailure?
         /// The stored records could not be read: `snapshots` is empty because nothing was read.
         var recordsUnreadable = false
+        /// The last check of the recovery snapshots (nil until one ran).
+        var verification: SnapshotVerificationRecord? = nil
     }
 
     /// `presentIDs` is injectable so tests never touch the real snapshots.
@@ -107,7 +141,8 @@ enum RansomwareSnapshotStatusReader {
             intervalHours: hours,
             retentionMode: RansomwareSnapshotPolicy.isRetentionMode(checked, now: now),
             lastFailure: RansomwareSnapshotFailureStore.read(defaults: defaults),
-            recordsUnreadable: read.isUnreadable
+            recordsUnreadable: read.isUnreadable,
+            verification: RansomwareSnapshotVerificationStore.read(defaults: defaults)
         )
     }
 }

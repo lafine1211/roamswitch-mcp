@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -41,6 +41,9 @@ public enum ExecProcessTreeBuilder {
         let procs = ExecRepeat.expandAll(records).filter { $0.kind == "exec" || $0.kind == "fork" }.sorted { $0.time < $1.time }
         var byPid: [Int32: [ExecEventRecord]] = [:]
         var byPpid: [Int32: [ExecEventRecord]] = [:]
+        // Exits mark where one holder of a pid ends: the number is handed to another process afterwards.
+        var exitsByPid: [Int32: [Double]] = [:]
+        for r in records where r.kind == "exit" { exitsByPid[r.pid, default: []].append(r.time) }
         for r in procs {
             byPid[r.pid, default: []].append(r)
             byPpid[r.ppid, default: []].append(r)
@@ -51,6 +54,21 @@ public enum ExecProcessTreeBuilder {
             let eligible = t.map { limit in list.filter { $0.time <= limit } } ?? list
             // Prefer the newest exec (final image), else the newest fork.
             return eligible.last(where: { $0.kind == "exec" }) ?? eligible.last
+        }
+        /// The final image of the process that `first` (its first record) started: the last exec of that number up to the point
+        /// where the number changes hands (the process's own exit, or a later fork that is handed the same number). A pid is
+        /// reused, so "the newest record of this pid" can be an unrelated process that started long after.
+        func finalImage(of first: ExecEventRecord) -> ExecEventRecord {
+            guard let list = byPid[first.pid] else { return first }
+            let after = list.filter { ($0.time, $0.seq) > (first.time, first.seq) }
+            let nextFork = after.first(where: { $0.kind == "fork" })?.time
+            let exit = exitsByPid[first.pid]?.filter { $0 >= first.time }.min()
+            let mine = after.filter { r in
+                if let f = nextFork, r.time >= f { return false }
+                if let e = exit, r.time > e { return false }
+                return true
+            }
+            return mine.last(where: { $0.kind == "exec" }) ?? (first.kind == "fork" ? first : (mine.last ?? first))
         }
         func node(_ r: ExecEventRecord, depth: Int) -> ExecProcessNode {
             ExecProcessNode(pid: r.pid, ppid: r.ppid, depth: depth, time: r.time, path: r.path, args: r.args,
@@ -67,6 +85,8 @@ public enum ExecProcessTreeBuilder {
         var truncated = false
         while cur.ppid > 0, ancestors.count < maxAncestors {
             guard !seen.contains(cur.ppid), let p = latest(pid: cur.ppid, notAfter: cur.time) else { break }
+            // The parent's number was handed to another process before this one started: this record is not its parent.
+            if let exits = exitsByPid[p.pid], exits.contains(where: { $0 >= p.time && $0 < cur.time }) { break }
             seen.insert(p.pid)
             ancestors.append(node(p, depth: -(ancestors.count + 1)))
             cur = p
@@ -86,7 +106,8 @@ public enum ExecProcessTreeBuilder {
             var seenKids: Set<Int32> = []
             for k in kids where !seenKids.contains(k.pid) {
                 seenKids.insert(k.pid)
-                guard !visited.contains(k.pid), let final = latest(pid: k.pid, notAfter: nil) else { continue }
+                guard !visited.contains(k.pid) else { continue }
+                let final = finalImage(of: k)
                 visited.insert(k.pid)
                 if descendants.count >= maxNodes { truncated = true; break bfs }
                 descendants.append(node(final, depth: depth + 1))

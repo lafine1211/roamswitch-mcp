@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -775,6 +775,8 @@ public enum ContainmentSummaryText {
     static let notPausedActionKey = "通信は隔離しましたが、書き込むプロセスが動いている間は、この Mac の中のファイルの書き換えは止まりません。アクティビティモニタで、心当たりのないプロセスやスクリプトが動いていないか確かめ、あれば終了してください。影響を受けた可能性のあるファイルは、緊急画面で確認できます。安全を確認できたら、メニューバーの「Air-Gap隔離を解除する」で解除してください。"
     /// `pause` = `chain` (`RansomChainFreeze`): the writer's chain ran new unpackaged code in an attacker's place.
     static let chainPausedKey = "書き込んだ処理か、それを起動したプログラムに、パッケージに入っていない新しいコード %1$@ がありました(%2$@)。それを動かしていた %3$@ (PID %4$@) と、それが起動したプロセスを一時停止しました。"
+    /// `pause` = `chain` with `stage` = `certain`: the two-stage stop's stage 1 (`RansomTwoStageStop`).
+    static let chainCertainPausedKey = "確実な暗号化として、%1$@ (PID %2$@) と、それが起動したプロセスを一時停止しました。"
     static let chainShellPausedKey = "対話のシェル %1$@ (PID %2$@) も一時停止しました。"
     /// Why the code counts as an attacker's, by `RansomChainFreeze.Place.rawValue`.
     static let chainPlaceKeys: [String: String] = [
@@ -832,7 +834,9 @@ public enum ContainmentSummaryText {
             // interactive shell above when there was one. The notice writes its own lines (`RansomChainFreeze.noticeLines`).
             guard !forNotice, let code = a["code"], let runner = a["runner"], let pidText = a["runner_pid"], let pid = Int32(pidText) else { return nil }
             let place = a["place"].flatMap { chainPlaceKeys[$0] }.map { loc($0, localeCode: lang) } ?? ""
-            var text = String(format: loc(chainPausedKey, localeCode: lang), code, place, runner, pidText)
+            // The two-stage stop's stage 1 (`RansomTwoStageStop`): certain by the decoy, the converted files and the code's signature.
+            var text = a["stage"] == "certain" ? String(format: loc(chainCertainPausedKey, localeCode: lang), runner, pidText)
+                                               : String(format: loc(chainPausedKey, localeCode: lang), code, place, runner, pidText)
             if let shell = a["shell"], let spid = a["shell_pid"] {
                 text += sep + String(format: loc(chainShellPausedKey, localeCode: lang), shell, spid)
             }

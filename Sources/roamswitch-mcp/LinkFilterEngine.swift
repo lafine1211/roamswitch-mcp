@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -66,6 +66,19 @@ public final class LinkFilterEngine {
     private var lastLoad = Date.distantPast
     private var lastMTimes: [String: Date] = [:]
     private var lastReported: [String: Date] = [:]
+    private var heldBlockGate = LinkWarnReportGate()
+    private var heldBlockBudget = LinkWarnLineBudget()
+    static let reportedCapacity = 512
+
+    /// Drops what is older than `window`; when more than `capacity` stays, the oldest half of the rest goes too, so the next
+    /// prune is not due at the very next call (a burst of many different hosts must not cost a full pass per call, under the lock
+    /// every verdict takes).
+    static func prune(_ table: inout [String: Date], capacity: Int, window: TimeInterval, now: Date) {
+        table = table.filter { now.timeIntervalSince($0.value) < window }
+        guard table.count > capacity else { return }
+        let keep = table.sorted { $0.value > $1.value }.prefix(capacity / 2)
+        table = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+    }
 
     /// A feed (re)load in flight on `feedQueue`. While true the old tables stay in force.
     private var feedLoading = false
@@ -120,12 +133,18 @@ public final class LinkFilterEngine {
     /// As above, and `sourceApp` (the app the connection came from, `NEFilterFlow.sourceAppIdentifier`) goes into
     /// the event line so the notification can say which app tried to reach the host.
     public func verdict(forHost host: String, ja3Hash: String?, sourceApp: String?) -> Verdict {
+        verdict(forHost: host, ja3Hash: ja3Hash, lazySourceApp: { sourceApp })
+    }
+
+    /// As above, with the program looked up only when an event is to be recorded: a connection that is allowed with no notice
+    /// (nearly all of them) costs no process lookup, and no event work, on the filter's callback path.
+    public func verdict(forHost host: String, ja3Hash: String?, lazySourceApp: () -> String?) -> Verdict {
         let (v, reason) = verdictWithReason(forHost: host, ja3Hash: ja3Hash)
         if v != .allow {
-            recordEvent(v == .block ? "block" : "warn", host: host, reason: reason, sourceApp: sourceApp)
+            recordEvent(v == .block ? "block" : "warn", host: host, reason: reason, sourceApp: lazySourceApp)
         } else if reason == .callbackDomain {
             // Notify only: the connection is allowed, the app shows a notice.
-            recordEvent("notice", host: host, reason: reason, sourceApp: sourceApp)
+            recordEvent("notice", host: host, reason: reason, sourceApp: lazySourceApp)
         }
         return v
     }
@@ -200,6 +219,31 @@ public final class LinkFilterEngine {
         return Self.matches(LinkFilterEngine.normalizedHost(host), in: extraHosts)
     }
 
+    /// What the person's answer to a held `warn` is, from the tables as they are now.
+    enum HeldAnswer: Equatable { case none, block, allow }
+
+    /// The answer for each held host, from one look at the tables under one lock (a round over many hosts takes the lock once).
+    /// `wasUserBlocked`: the host was on the user blocklist when the hold began, so being there now is not a new answer.
+    /// Reads no file: the caller reloads the user files first (`reloadUserFilesNow`).
+    func heldAnswers(for held: [(host: String, wasUserBlocked: Bool)]) -> [HeldAnswer] {
+        lock.lock(); defer { lock.unlock() }
+        return held.map { h in
+            let host = LinkFilterEngine.normalizedHost(h.host)
+            let raw = Self.decide(host: host, ja3Hash: nil, mode: mode, allowed: allowed,
+                                  feedHosts: feedHosts, extraHosts: extraHosts, ja3Hashes: ja3Hashes).0
+            return Self.heldAnswer(raw: raw, wasUserBlocked: h.wasUserBlocked,
+                                   userBlockedNow: Self.matches(host, in: extraHosts))
+        }
+    }
+
+    /// Pure: a block (the mode or the lists now block it, or the person just added it to the blocklist) and an allow (the person
+    /// allowed it, or the mode changed) end the hold; anything else keeps waiting.
+    static func heldAnswer(raw: Verdict, wasUserBlocked: Bool, userBlockedNow: Bool) -> HeldAnswer {
+        if raw == .block || (!wasUserBlocked && userBlockedNow) { return .block }
+        if raw == .allow { return .allow }
+        return .none
+    }
+
     /// `evil.com.`(FQDNの末尾ドット)は`evil.com`と同じ宛先だが、そのままでは完全一致にも
     /// サフィックス照合にも掛からず、ブロックを素通りする。小文字化・空白除去・末尾ドット除去。
     static func normalizedHost(_ host: String) -> String {
@@ -213,8 +257,20 @@ public final class LinkFilterEngine {
     /// touching the ~18 MB feed. The extension calls this while a `warn` flow is
     /// paused so the user's 許可 / ブロック tap lands within a second.
     public func reloadUserFilesNow() {
+        // Read and parse the files outside the lock: the lock is what every verdict takes, and it is held here only to swap
+        // the tables in. The times are taken first, so a file written during the read is read again at the next look.
+        var mtimes: [(String, Date?)] = []
+        for url in [extraURL, allowURL, modeURL] {
+            mtimes.append((url.path, (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil))
+        }
+        let newExtra = Self.hosts(from: extraURL)
+        let newAllowed = Self.hosts(from: allowURL)
+        let newMode = (try? String(contentsOf: modeURL, encoding: .utf8)).flatMap { Mode(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         lock.lock(); defer { lock.unlock() }
-        reloadLocked(force: true, includeFeed: false)
+        for (path, m) in mtimes { lastMTimes[path] = m }
+        extraHosts = newExtra
+        allowed = newAllowed
+        if let newMode { mode = newMode }
     }
 
     // MARK: - Event log (extension → app notifications)
@@ -233,7 +289,7 @@ public final class LinkFilterEngine {
         let f = line.split(separator: "\t", omittingEmptySubsequences: false)
         guard f.count >= 3 else { return nil }
         let kind = String(f[1]), host = String(f[2])
-        guard kind == "block" || kind == "warn" || kind == "notice" else { return nil }
+        guard kind == "block" || kind == "warn" || kind == "notice" || kind == LinkWarnHold.eventKind else { return nil }
         func optional(_ i: Int) -> String? { f.count > i && !f[i].isEmpty ? String(f[i]) : nil }
         return (kind, host, optional(3), optional(4))
     }
@@ -244,21 +300,98 @@ public final class LinkFilterEngine {
         return Date(timeIntervalSince1970: epoch)
     }
 
-    private func recordEvent(_ kind: String, host: String, reason: VerdictReason?, sourceApp: String? = nil) {
+    /// A `warn` connection that was blocked with no answer from the person (the hold ran out, or too many were held at once).
+    /// The verdict's own line is written once per host and hour, so a retry after the first hold is not told by it; this line has
+    /// its own gate (one per host and cause in `LinkWarnHold.reportWindow`). The 4th field is the cause.
+    /// `bounded`: for a burst of different hosts. Each host still gets its own line (the notice names what was blocked), but the lines
+    /// of all hosts together in a window are limited, so a burst cannot fill the log.
+    public func recordHeldBlock(host: String, cause: String, sourceApp: @autoclosure () -> String?, bounded: Bool = false, now: Date = Date()) {
+        lock.lock()
+        var pass = heldBlockGate.allow(key: cause + "\t" + host, now: now)
+        var refusedByBudget = false
+        if pass, bounded {
+            pass = heldBlockBudget.take(now: now)
+            refusedByBudget = !pass
+        }
+        lock.unlock()
+        if refusedByBudget { scheduleUnlistedSummary() }
+        guard pass else { return }
+        appendEventLine(Self.eventLine(epoch: Int(now.timeIntervalSince1970), kind: LinkWarnHold.eventKind, host: host, reason: cause, sourceApp: sourceApp()))
+    }
+
+    /// Hosts that were blocked but got no line of their own are counted, and one line says how many once the burst has settled
+    /// (and again if more come later): the log never says less than what was blocked.
+    static let unlistedSummaryDelay: TimeInterval = 5
+    private var unlistedSummaryScheduled = false
+
+    private func scheduleUnlistedSummary() {
+        lock.lock()
+        let schedule = !unlistedSummaryScheduled
+        unlistedSummaryScheduled = true
+        lock.unlock()
+        if schedule {
+            eventQueue.asyncAfter(deadline: .now() + Self.unlistedSummaryDelay) { [weak self] in self?.writeUnlistedSummary() }
+        }
+    }
+
+    /// Writes the line for the hosts counted so far, if any. Also called by the tests.
+    func writeUnlistedSummary(now: Date = Date()) {
+        lock.lock()
+        unlistedSummaryScheduled = false
+        let n = heldBlockBudget.takeDropped()
+        lock.unlock()
+        guard n > 0 else { return }
+        appendEventLine(Self.eventLine(epoch: Int(now.timeIntervalSince1970), kind: LinkWarnHold.eventKind, host: String(n),
+                                       reason: LinkWarnHold.Cause.capacityMore.rawValue, sourceApp: nil))
+    }
+
+    private func recordEvent(_ kind: String, host: String, reason: VerdictReason?, sourceApp: () -> String?) {
         lock.lock()
         // One line per host per hour — a busy page pulls a domain repeatedly.
         if let t = lastReported[host], Date().timeIntervalSince(t) < 3600 { lock.unlock(); return }
         lastReported[host] = Date()
-        if lastReported.count > 512 {
-            let cutoff = Date().addingTimeInterval(-3600)
-            lastReported = lastReported.filter { $0.value > cutoff }
+        if lastReported.count > Self.reportedCapacity {
+            Self.prune(&lastReported, capacity: Self.reportedCapacity, window: 3600, now: Date())
         }
         lock.unlock()
 
         // 4th field (reason) is new — a version-skewed reader during an
         // upgrade moment must still parse the first 3 fields fine.
-        let line = Self.eventLine(epoch: Int(Date().timeIntervalSince1970), kind: kind, host: host, reason: reason?.rawValue, sourceApp: sourceApp)
-        guard let data = line.data(using: .utf8) else { return }
+        appendEventLine(Self.eventLine(epoch: Int(Date().timeIntervalSince1970), kind: kind, host: host, reason: reason?.rawValue, sourceApp: sourceApp()))
+    }
+
+    /// Event lines wait here and are written by `eventQueue` in one batch: a line costs the filter's callback a memory append,
+    /// not a file open, a stat and (when the log is long) a rewrite of the log.
+    private let eventLock = NSLock()
+    private var pendingEventText = ""
+    private var eventFlushScheduled = false
+    private let eventQueue = DispatchQueue(label: "roamswitch.linkfilter.events", qos: .utility)
+    static let eventFlushDelay: TimeInterval = 0.05
+    /// What may wait: past this the oldest lines are not worth keeping (the log keeps only a tail anyway).
+    static let eventPendingLimit = 262_144
+    /// The size past which `events.log` is cut, and what a cut keeps (its end).
+    static let eventLogTrimAt = 1_048_576
+    static let eventLogKeep = 262_144
+
+    private func appendEventLine(_ line: String) {
+        eventLock.lock()
+        if pendingEventText.utf8.count < Self.eventPendingLimit { pendingEventText += line }
+        let schedule = !eventFlushScheduled
+        eventFlushScheduled = true
+        eventLock.unlock()
+        if schedule { eventQueue.asyncAfter(deadline: .now() + Self.eventFlushDelay) { [weak self] in self?.writePendingEvents() } }
+    }
+
+    /// Writes what is waiting now (the system extension stopping, and tests).
+    public func flushEventsNow() { eventQueue.sync { writePendingEvents() } }
+
+    private func writePendingEvents() {
+        eventLock.lock()
+        let text = pendingEventText
+        pendingEventText = ""
+        eventFlushScheduled = false
+        eventLock.unlock()
+        guard !text.isEmpty, let data = text.data(using: .utf8) else { return }
 
         if let h = try? FileHandle(forUpdating: eventsURL) {
             defer { try? h.close() }
@@ -268,12 +401,13 @@ public final class LinkFilterEngine {
             try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o644)],
                                                    ofItemAtPath: eventsURL.path)
         }
-        // Keep the file bounded — the app only cares about the tail.
+        // Keep the file bounded. The app reads it every few seconds, so a cut must not take lines it has not read yet: the bound is
+        // well above what a burst writes between two reads, and a cut keeps far more than one burst.
         if let size = try? FileManager.default.attributesOfItem(atPath: eventsURL.path)[.size] as? Int,
-           size > 65_536,
+           size > Self.eventLogTrimAt,
            let all = try? Data(contentsOf: eventsURL) {
             // Cut at a line start, so the kept part does not begin with half an event line.
-            var kept = all.suffix(16_384)
+            var kept = all.suffix(Self.eventLogKeep)
             if let nl = kept.firstIndex(of: 0x0A) { kept = kept[kept.index(after: nl)...] }
             try? Data(kept).write(to: eventsURL)
         }
@@ -281,11 +415,67 @@ public final class LinkFilterEngine {
 
     // MARK: - Loading
 
+    /// A look at the files is in flight (guarded by `lock`).
+    private var reloadChecking = false
+
+    /// `force` (the start of the engine) reads everything at once. Otherwise the look at the files is due at most every 3 s and is
+    /// made on `feedQueue`: the callback that finds it due returns at once with the tables it has, so no flow waits for a file
+    /// system call (a slow disk, a log being rewritten), and no flow waits behind another that is making one.
     private func reloadIfChanged(force: Bool) {
-        lock.lock(); defer { lock.unlock() }
-        if !force, Date().timeIntervalSince(lastLoad) < 3 { return }
+        lock.lock()
+        if force {
+            lastLoad = Date()
+            reloadLocked(force: true, includeFeed: true)
+            lock.unlock()
+            return
+        }
+        if Date().timeIntervalSince(lastLoad) < 3 || reloadChecking { lock.unlock(); return }
         lastLoad = Date()
-        reloadLocked(force: force, includeFeed: true)
+        reloadChecking = true
+        let known = lastMTimes
+        lock.unlock()
+        feedGroup.enter()
+        feedQueue.async { [self] in
+            defer { feedGroup.leave() }
+            checkFilesOffLock(known: known)
+        }
+    }
+
+    private static func modificationDate(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil
+    }
+
+    /// The periodic look: every stat and read happens here, with no lock held; the lock is taken to swap the results in.
+    private func checkFilesOffLock(known: [String: Date]) {
+        var small: [(String, Date?)] = []
+        var smallChanged = false
+        for url in [extraURL, allowURL, modeURL] {
+            let m = Self.modificationDate(url)
+            small.append((url.path, m))
+            if known[url.path] != m { smallChanged = true }
+        }
+        var newExtra: Set<String>?, newAllowed: Set<String>?, newMode: Mode?
+        if smallChanged {
+            newExtra = Self.hosts(from: extraURL)
+            newAllowed = Self.hosts(from: allowURL)
+            newMode = (try? String(contentsOf: modeURL, encoding: .utf8)).flatMap { Mode(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        var feedStamps: [(String, Date?)] = []
+        for url in [feedURL, ja3URL] { feedStamps.append((url.path, Self.modificationDate(url))) }
+
+        var oldExtra: Set<String>?, oldAllowed: Set<String>?   // released after the lock is let go
+        lock.lock()
+        if smallChanged {
+            for (path, m) in small { lastMTimes[path] = m }
+            oldExtra = extraHosts; oldAllowed = allowed
+            extraHosts = newExtra ?? []
+            allowed = newAllowed ?? []
+            if let newMode { mode = newMode }
+        }
+        if !feedLoading, feedStamps.contains(where: { lastMTimes[$0.0] != $0.1 }) { startFeedLoadLocked() }
+        reloadChecking = false
+        lock.unlock()
+        _ = (oldExtra, oldAllowed)
     }
 
     /// Caller holds `lock`. `includeFeed: false` reloads only the small
@@ -335,14 +525,17 @@ public final class LinkFilterEngine {
             defer { feedGroup.leave() }
             let newFeed = Self.readHosts(from: feedURL)
             let newJA3 = Self.readJA3(from: ja3URL)
+            // The tables that are replaced are freed after the lock is let go: freeing a large one takes long.
+            var oldFeed: Set<String>?, oldJA3: Set<String>?
             lock.lock()
             // An existing file that could not be read keeps the old table and is retried next time.
-            if let f = newFeed { feedHosts = f; lastMTimes[feedURL.path] = seen[feedURL.path] ?? nil }
+            if let f = newFeed { oldFeed = feedHosts; feedHosts = f; lastMTimes[feedURL.path] = seen[feedURL.path] ?? nil }
             else { lastMTimes[feedURL.path] = Date.distantPast }
-            if let j = newJA3 { ja3Hashes = j; lastMTimes[ja3URL.path] = seen[ja3URL.path] ?? nil }
+            if let j = newJA3 { oldJA3 = ja3Hashes; ja3Hashes = j; lastMTimes[ja3URL.path] = seen[ja3URL.path] ?? nil }
             else { lastMTimes[ja3URL.path] = Date.distantPast }
             feedLoading = false
             lock.unlock()
+            _ = (oldFeed, oldJA3)
         }
     }
 
@@ -601,6 +794,12 @@ public final class LinkFilterEngine {
         "billing", "password", "unlock", "suspended", "restore", "recover",
     ]
 
+    /// The words above as their folded skeletons, for the same reason as the
+    /// brands below: the label is skeleton-folded before the substring check,
+    /// and `fold()` turns `l` into `i`, so a raw word with an `l` ("login",
+    /// "alert", "help", "billing", "unlock") would never be found in it.
+    private static let comboSquatWordSkeletons: Set<String> = Set(comboSquatWords.map(skeleton))
+
     /// Brands eligible for the substring-based combosquat check below, as
     /// their **folded skeletons** — not the raw spelling. `fold()` remaps
     /// ASCII `l` to `i` even for correctly-spelled text (see
@@ -631,7 +830,7 @@ public final class LinkFilterEngine {
         // is caught too, not just an exact-spelling one.
         let skel = skeleton(label)
         guard comboSquatEligibleBrandSkeletons.contains(where: { skel.contains($0) }) else { return false }
-        return comboSquatWords.contains { skel.contains($0) }
+        return comboSquatWordSkeletons.contains { skel.contains($0) }
     }
 
     /// ブランド自身が持つドメイン(Linux の公式の一覧と同じ考え方。DNS の NS とレジストラで、ブランドのものと確かめたものだけ)。

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -2375,6 +2375,30 @@ public struct MCPRansomwareRecoverySnapshotsPayload: Codable, Equatable, MCPUnre
     /// The pre-write vault (copies taken right before a write), the first place to restore from. Counts only, from the
     /// Endpoint Security extension's own report (root-owned `status.json`); file names are not listed here.
     public var vault: MCPVaultSummaryPayload? = nil
+    /// Absent until the first check ran. `verified` means the snapshot was mounted and read; `checked` means only that the pieces are in place.
+    public var verification: MCPSnapshotVerificationPayload? = nil
+}
+
+/// The last check of the recovery snapshots. `status`: `verified` (the snapshot was mounted and a marker file and the Documents
+/// listing could be read: that, and no more), `checked` (permission, existence and free space are fine, but nothing was read out of
+/// a snapshot: NOT a proof that files can be restored), `failed` (the only failure), `unavailable` and `unverified` (could not be
+/// checked; not failures). No path, file name, checksum or helper text is given.
+public struct MCPSnapshotVerificationPayload: Codable, Equatable {
+    public let status: String
+    public let snapshotId: String?
+    /// Last time the marker file and the listing could be read out of a mounted snapshot.
+    public let verifiedAt: String?
+    /// Last time permission, existence and free space were found fine.
+    public let checkedAt: String?
+    public let lastAttemptAt: String
+    /// `no_full_disk_access`, `snapshot_gone`, `no_snapshot`, `low_space`, `helper_outdated`, `helper_unresponsive`, `no_console_user`,
+    /// `mount_busy`, `mount_failed`, `sentinel_not_found`, `sentinel_self_check_failed`, `sentinel_mismatch`, `no_sentinel_yet`.
+    public let failureReason: String?
+    public let consecutiveFailures: Int
+    /// Free space of the data volume without purgeable space, and with it, and the total, in bytes.
+    public let availableBytes: Int64?
+    public let availableForImportantUsageBytes: Int64?
+    public let totalBytes: Int64?
 }
 
 public struct MCPVaultSummaryPayload: Codable, Equatable {
@@ -2404,6 +2428,7 @@ enum MCPRansomwareRecoveryFormatting {
         "Read-only: this tool never creates, deletes or mounts a snapshot, and there is no MCP tool that restores anything. Recovery is always manual and file-level, from the RoamSwitch Ransomware Recovery window: files are copied to ~/RoamSwitch-Recovered/<snapshot id>/, and current files are never overwritten. A whole-volume restore is not offered.",
         "macOS may delete local snapshots on its own after about 24 hours, and sooner when free space is low; `exists` is re-checked against the disk on every call.",
         "Taking files out of a snapshot needs the RoamSwitch helper to have Full Disk Access (creating snapshots does not).",
+        "`verification.status`: `verified` means the snapshot was mounted and a marker file and a folder listing could be read, nothing more. `checked` only means Full Disk Access, the snapshot's existence and free space looked fine; it does not show that files can be restored. `unavailable` and `unverified` are not failures.",
         "Snapshots are a secondary source: when free space runs low during an attack, macOS can delete them (measured in a VM: about 41 seconds into a rewrite larger than the free space). The first place to restore from is the vault (`vault`): copies of files in the protected folders taken right before each write or delete, restored from the same window.",
     ]
 
@@ -2444,6 +2469,20 @@ enum MCPRansomwareRecoveryFormatting {
                 MCPRansomwareSnapshotErrorPayload(message: $0.message, at: iso.string(from: $0.at), consecutiveFailures: $0.consecutive)
             }
         )
+        payload.verification = status.verification.map {
+            MCPSnapshotVerificationPayload(
+                status: $0.status.rawValue,
+                snapshotId: $0.snapshotID,
+                verifiedAt: $0.verifiedAt.map { iso.string(from: $0) },
+                checkedAt: $0.checkedAt.map { iso.string(from: $0) },
+                lastAttemptAt: iso.string(from: $0.lastAttemptAt),
+                failureReason: $0.failureReason,
+                consecutiveFailures: $0.consecutiveFailures,
+                availableBytes: $0.availableBytes,
+                availableForImportantUsageBytes: $0.availableForImportantUsageBytes,
+                totalBytes: $0.totalBytes
+            )
+        }
         payload.markUnreadable(status.recordsUnreadable ? StoredRecord.ransomwareSnapshots : nil)
         return payload
     }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -601,7 +601,14 @@ enum MCPCompanion {
                       let epoch = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).first.flatMap({ Double($0) }) else { continue }
                 let at = Date(timeIntervalSince1970: epoch)
                 guard at >= from, at <= now.addingTimeInterval(3600) else { continue }
-                let (kind, label) = event.kind == "block" ? ("blocked", "Blocked") : event.kind == "warn" ? ("held", "Held, waiting for the user") : ("callback", "Contact with a security-test callback server (notice only)")
+                let (kind, label) = event.kind == "block" ? ("blocked", "Blocked") : event.kind == "warn" ? ("held", "Held, waiting for the user") : event.kind == LinkWarnHold.eventKind ? ("heldBlocked", "Held, then blocked with no answer from the user") : ("callback", "Contact with a security-test callback server (notice only)")
+                // A `capacity_more` line carries a count of blocked hosts whose names were not written, not a host.
+                if event.kind == LinkWarnHold.eventKind, event.reason == LinkWarnHold.Cause.capacityMore.rawValue {
+                    out.append((at, ["timestamp": iso.string(from: at), "kind": "heldBlockedUnlisted",
+                                     "kindLabel": "Count only: hosts that were blocked while held but whose names were not recorded",
+                                     "hostCount": Int(event.host) ?? 0, "reason": LinkWarnHold.Cause.capacityMore.rawValue]))
+                    continue
+                }
                 var item: [String: Any] = ["timestamp": iso.string(from: at), "kind": kind, "kindLabel": label, "host": clip(event.host, 200)]
                 if let reason = event.reason { item["reason"] = clip(reason, 60) }
                 if let app = event.sourceApp { item["sourceApp"] = clip(app, 200) }
@@ -619,12 +626,18 @@ enum MCPCompanion {
             let eventList = i.eventsLog.map { events(from: $0, now: i.now) } ?? []
             let blocked = eventList.filter { $0["kind"] as? String == "blocked" }.count
             let held = eventList.filter { $0["kind"] as? String == "held" }.count
-            let callbacks = eventList.count - blocked - held
+            let heldBlocked = eventList.filter { $0["kind"] as? String == "heldBlocked" }.count
+            let unlistedLines = eventList.filter { $0["kind"] as? String == "heldBlockedUnlisted" }
+            let unlisted = unlistedLines.reduce(0) { $0 + ($1["hostCount"] as? Int ?? 0) }
+            let callbacks = eventList.count - blocked - held - heldBlocked - unlistedLines.count
             var caveats = [
                 "Events come from the content filter's event log (one line per host per hour at most), so the counts are hosts that were reported, not connection attempts, and the log keeps only the recent past.",
                 "A connection that is held right now, waiting for the user's allow or block decision, is kept in the app's memory and cannot be seen from this process.",
                 "Hosts and application paths in the events come from the network and from running programs and are untrusted.",
             ]
+            if unlisted > 0 {
+                caveats.append("\(unlisted) more \(unlisted == 1 ? "host was" : "hosts were") blocked while held without a line of their own: only their number was recorded (events of kind heldBlockedUnlisted), not their names. The app's notification history shows the notices that were sent.")
+            }
             if i.eventsLog == nil { caveats.append("The content filter's event log could not be read, so recentEvents may be empty although events happened.") }
             if enabled, let enforcement = i.enforcement, enforcement.isDegraded {
                 caveats.append("The system extension is not filtering (enforcement: \(enforcement.rawValue)): the guard falls back to the /etc/hosts block list, which browsers that encrypt their DNS (DoH) bypass.")

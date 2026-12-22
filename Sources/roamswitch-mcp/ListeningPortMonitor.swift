@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -120,9 +120,15 @@ final class ListeningPortMonitor {
     /// 見えるのはこのプロセスのユーザーが調べられるリスナーだけで、root 所有のもの(リモート悪用の着地点に
     /// なりやすい)は非特権の `lsof` には出ない。特権ヘルパーを持つアプリ本体は `HelperManager` 経由で
     /// 補えるが、この関数自体はそれをしない。
+    static let tcpListenArguments = ["-b", "-w", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-n", "-P"]
+    static let udpArguments = ["-b", "-w", "+c", "0", "-iUDP", "-n", "-P"]
+
     func scanListeningPorts(runner: CommandRunner = SystemCommand.run) throws -> [ListeningPortInfo] {
         // stdout と stderr は同時に読む(片方を読み切るまでもう片方が詰まって lsof が止まるのを避ける)。
-        guard let out = runner("/usr/sbin/lsof", ["-b", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-n", "-P"]) else {
+        // `-w`: `-b` はマウントごとに「avoiding stat」などの注意を stderr に出す。待ち受けが一つもないと終了コード 1 と
+        // この注意だけになり、「取れなかった」と読まれて、ポートの防御はその周を丸ごと飛ばしていた(2026-12-21、VM:
+        // 待ち受けのない隔離が外れなかった)。`-w` は注意だけを消し、本当のエラーは出たままになる。
+        guard let out = runner("/usr/sbin/lsof", Self.tcpListenArguments) else {
             throw ScanFailure(reason: "launch: lsof could not be started")
         }
         return try interpretLsofResult(
@@ -166,7 +172,7 @@ final class ListeningPortMonitor {
     /// `scanListeningPorts()` so the many TCP-only consumers are unaffected.
     func scanUDPListeners() -> [ListeningPortInfo] {
         // 時間切れ(止まった lsof)は、起動できなかったときと同じ「取れなかった」(空)として返す。
-        guard let r = TimedProcess.run("/usr/sbin/lsof", ["-b", "+c", "0", "-iUDP", "-n", "-P"], timeout: Self.lsofTimeout), !r.timedOut else { return [] }
+        guard let r = TimedProcess.run("/usr/sbin/lsof", Self.udpArguments, timeout: Self.lsofTimeout), !r.timedOut else { return [] }
         return parseLsofOutput(r.stdoutText, proto: "udp")
     }
 
@@ -429,13 +435,15 @@ enum LaunchdSocketJobs {
         let proto: String
         let label: String
         let disabledInPlist: Bool
+        /// The directory the plist was read from ("" when not known).
+        var sourceDirectory: String = ""
     }
 
     static let directories = ["/System/Library/LaunchDaemons", "/Library/LaunchDaemons"]
 
     /// The TCP/UDP listeners one job plist declares. `SockServiceName` is a service name (`ssh`) or a number;
     /// `SockPathName` (a Unix socket) has no port and is skipped. `SockType` defaults to stream (TCP).
-    static func listeners(inPlist plist: [String: Any], servicePort: (String, String) -> Int? = servicePort) -> [Listener] {
+    static func listeners(inPlist plist: [String: Any], directory: String = "", servicePort: (String, String) -> Int? = servicePort) -> [Listener] {
         guard let label = plist["Label"] as? String, let sockets = plist["Sockets"] as? [String: Any] else { return [] }
         let disabled = plist["Disabled"] as? Bool ?? false
         var out: [Listener] = []
@@ -447,7 +455,7 @@ enum LaunchdSocketJobs {
                 if let s = entry["SockServiceName"] as? String { service = s } else if let n = entry["SockServiceName"] as? Int { service = String(n) } else { service = nil }
                 guard let service else { continue }
                 guard let port = Int(service) ?? servicePort(service, proto), (1...65535).contains(port) else { continue }
-                out.append(Listener(port: port, proto: proto, label: label, disabledInPlist: disabled))
+                out.append(Listener(port: port, proto: proto, label: label, disabledInPlist: disabled, sourceDirectory: directory))
             }
         }
         return out
@@ -480,7 +488,7 @@ enum LaunchdSocketJobs {
             for name in ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).sorted() where name.hasSuffix(".plist") {
                 guard let data = fm.contents(atPath: dir + "/" + name),
                       let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { continue }
-                all += listeners(inPlist: plist)
+                all += listeners(inPlist: plist, directory: dir)
             }
         }
         cached = all
@@ -492,5 +500,33 @@ enum LaunchdSocketJobs {
     static func ownerName(processName: String, pid: Int, port: Int, proto: String, listeners: () -> [Listener] = installed) -> String? {
         guard pid == 1, processName == "launchd" else { return nil }
         return label(forPort: port, proto: proto, in: listeners()).map { "launchd (\($0))" }
+    }
+
+    // MARK: Apple's sharing services
+
+    /// The SIP-protected directory Apple's own job plists are in; a plist here cannot be written by an app.
+    static let appleDirectory = "/System/Library/LaunchDaemons"
+
+    /// The services System Settings turns on that launchd listens for, by job label (Remote Login, File Sharing,
+    /// Screen Sharing, legacy AFP, Remote Apple Events, Printer Sharing) and the name System Settings gives them.
+    static let appleSharingServices: [String: String] = [
+        "com.openssh.sshd": "リモートログイン",
+        "com.apple.smbd": "ファイル共有",
+        "com.apple.screensharing": "画面共有",
+        "com.apple.AppleFileServer": "ファイル共有(AFP)",
+        "com.apple.AEServer": "リモートAppleイベント",
+        "org.cups.cupsd": "プリンタ共有",
+    ]
+
+    /// The job label when this listener is one of Apple's sharing services: the owner is launchd itself (PID 1, `/sbin/launchd`),
+    /// the port is declared by a job of the list above, and every plist that declares it is in the SIP-protected
+    /// `appleDirectory`. A plist of the same port under `/Library/LaunchDaemons` (an app can write one) makes it nil, as
+    /// does any other label, so such a listener is judged like any unknown program.
+    static func verifiedAppleSharingLabel(processName: String, pid: Int, executablePath: String?, port: Int, proto: String,
+                                          listeners: () -> [Listener] = installed) -> String? {
+        guard pid == 1, processName == "launchd", executablePath == "/sbin/launchd" else { return nil }
+        let matching = listeners().filter { $0.port == port && $0.proto == proto }
+        guard !matching.isEmpty, matching.allSatisfy({ $0.sourceDirectory == appleDirectory && appleSharingServices[$0.label] != nil }) else { return nil }
+        return label(forPort: port, proto: proto, in: matching)
     }
 }

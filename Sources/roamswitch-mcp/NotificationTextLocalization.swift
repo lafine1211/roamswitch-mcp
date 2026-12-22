@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -142,6 +142,33 @@ final class NotificationTextParser {
         /// Arguments taken by a plural substitution (`%1$#@n1@`): the capture is the count with its words ("55 pts"),
         /// and the value is the one number in it.
         let pluralArguments: Set<Int>
+        /// The fixed text between the values, in order (first: before the first value, last: after the last).
+        let chunks: [String]
+
+        /// Whether the regex can match at all, read without it: the text starts with the first piece, ends with the last
+        /// (or with the last and one line break: `$`), and has the others in order. The regex (`^a(.*?)b(.*?)c$`) is
+        /// tried only then. 2026-12-21 (9265): tried on every span of lines of a long notice, the regexes of formats that
+        /// could not match took 4 s of the main thread per notice (twice: the history and the identical-alert gate).
+        func mayMatch(_ text: String) -> Bool {
+            let t = text as NSString
+            guard let first = chunks.first, let last = chunks.last else { return true }
+            guard t.hasPrefixLiteral(first) else { return false }
+            var end = t.length
+            if !t.hasSuffixLiteral(last) {
+                guard let cut = t.lengthWithoutOneLineBreak, (t.substring(to: cut) as NSString).hasSuffixLiteral(last) else { return false }
+                end = cut
+            }
+            var from = (first as NSString).length
+            let stop = end - (last as NSString).length
+            // The first and last pieces would overlap: no room for them both.
+            guard from <= stop else { return false }
+            for chunk in chunks.dropFirst().dropLast() where !chunk.isEmpty {
+                let r = t.range(of: chunk, options: .literal, range: NSRange(location: from, length: stop - from))
+                guard r.location != NSNotFound else { return false }
+                from = r.location + r.length
+            }
+            return true
+        }
     }
 
     private let exact: [String: String]
@@ -188,7 +215,7 @@ final class NotificationTextParser {
                   let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { continue }
             formats.append(Format(key: key, regex: regex, arguments: arguments,
                                   argumentCount: (arguments.max() ?? -1) + 1, weight: weight, anchor: anchor,
-                                  spansLines: chunks.contains { $0.contains("\n") }, pluralArguments: pluralArguments))
+                                  spansLines: chunks.contains { $0.contains("\n") }, pluralArguments: pluralArguments, chunks: chunks))
         }
         self.exact = exact
         self.formats = formats.sorted { $0.key < $1.key }
@@ -273,7 +300,7 @@ final class NotificationTextParser {
         var best: (format: Format, match: NSTextCheckingResult)?
         let range = NSRange(text.startIndex..., in: text)
         for f in candidates where f.weight > (best?.format.weight ?? 0) && text.contains(f.anchor) {
-            guard let m = f.regex.firstMatch(in: text, options: [], range: range) else { continue }
+            guard f.mayMatch(text), let m = f.regex.firstMatch(in: text, options: [], range: range) else { continue }
             if !f.spansLines, text.contains("\n"), Self.capturesLineBreak(m, in: text) { continue }
             best = (f, m)
         }
@@ -326,5 +353,25 @@ final class NotificationTextParser {
         }
         if out.count == 1 { return out[0] }
         return .parts(out)
+    }
+}
+
+private extension NSString {
+    func hasPrefixLiteral(_ p: String) -> Bool {
+        let n = (p as NSString).length
+        return n <= length && compare(p, options: .literal, range: NSRange(location: 0, length: n)) == .orderedSame
+    }
+
+    func hasSuffixLiteral(_ p: String) -> Bool {
+        let n = (p as NSString).length
+        return n <= length && compare(p, options: .literal, range: NSRange(location: length - n, length: n)) == .orderedSame
+    }
+
+    /// The length without one line break at the end (what ICU's `$` also matches before), or nil when it does not end with one.
+    var lengthWithoutOneLineBreak: Int? {
+        if hasSuffix("\r\n") { return length - 2 }
+        guard length > 0 else { return nil }
+        let c = character(at: length - 1)
+        return [0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains(c) ? length - 1 : nil
     }
 }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -336,5 +336,355 @@ enum RansomwareCopyFailure {
             }
         }
         return "\(genericPrefix): \(ns.domain) \(ns.code)"
+    }
+}
+
+// MARK: - Checking that a snapshot can be used (stage A) and read (stage B)
+
+// What is checked, in two stages:
+// - stage A (every tick, no mount): the helper has Full Disk Access, the recommended snapshot still exists in
+//   `tmutil`'s list, and the data volume has real free space. This shows that the pieces are in place. It does
+//   NOT show that anything can be read out of a snapshot, and nothing here may say so.
+// - stage B (about once a day): the helper mounts the snapshot read-only, reads the one small marker file RoamSwitch
+//   wrote before the snapshot was taken, and counts the entries of the Documents folder. Only that is `verified`,
+//   and it means exactly that: "mounted, and the marker and the listing could be read". It does not mean that
+//   every file can be restored.
+// Reading the snapshot is never an input to a detection, a freeze or an isolation.
+
+enum SnapshotVerificationStatus: String, Codable, Equatable {
+    /// Stage B: the snapshot was mounted and the marker file and the Documents listing were read.
+    case verified
+    /// Stage A passed (permission, existence, free space). Nothing was read out of a snapshot.
+    case checked
+    /// Stage B found the snapshot unreadable or different from what was recorded. The only status that counts as a failure.
+    case failed
+    /// The check could not run (no permission, snapshot gone, helper old or silent, snapshot in use). Not a failure.
+    case unavailable
+    /// Not checked yet, or nothing to compare with yet (the snapshot is older than the first marker). Not a failure.
+    case unverified
+}
+
+/// Reason codes (stored and sent through MCP as they are; the app turns them into sentences).
+enum SnapshotVerificationReason {
+    static let noFullDiskAccess = "no_full_disk_access"
+    static let snapshotGone = "snapshot_gone"
+    static let noSnapshot = "no_snapshot"
+    static let lowSpace = "low_space"
+    static let helperOutdated = "helper_outdated"
+    static let helperUnresponsive = "helper_unresponsive"
+    static let noConsoleUser = "no_console_user"
+    static let mountBusy = "mount_busy"
+    static let mountFailed = "mount_failed"
+    static let sentinelNotFound = "sentinel_not_found"
+    static let sentinelSelfCheckFailed = "sentinel_self_check_failed"
+    static let sentinelMismatch = "sentinel_mismatch"
+    static let noSentinelYet = "no_sentinel_yet"
+}
+
+struct VolumeSpace: Equatable, Codable {
+    /// Without purgeable space (`volumeAvailableCapacityKey`): what a copy can really use right now.
+    let availableBytes: Int64
+    /// With purgeable space (`volumeAvailableCapacityForImportantUsageKey`).
+    let availableForImportantUsageBytes: Int64
+    let totalBytes: Int64
+}
+
+/// The result of the last stage B try.
+struct SnapshotReadBack: Codable, Equatable {
+    var snapshotID: String
+    var at: Date
+    var status: SnapshotVerificationStatus
+    var reason: String?
+    var durationMs: Int?
+    /// Entries directly inside the Documents folder in the snapshot (a count only; nil when there is no such folder).
+    var documentsCount: Int?
+}
+
+struct SnapshotVerificationRecord: Codable, Equatable {
+    /// The recommended snapshot at the last tick.
+    var snapshotID: String?
+    var lastAttemptAt: Date
+    /// Last tick on which stage A found nothing wrong.
+    var checkedAt: Date?
+    var stageAStatus: SnapshotVerificationStatus
+    var stageAReason: String?
+    var readBack: SnapshotReadBack?
+    /// Last time stage B read the snapshot (marker and listing).
+    var verifiedAt: Date?
+    /// Stage B failures in a row (unavailable and unverified results neither add nor reset).
+    var consecutiveFailures: Int
+    var availableBytes: Int64?
+    var availableForImportantUsageBytes: Int64?
+    var totalBytes: Int64?
+    /// The permission has been seen granted: only taking it away is told (never "it was never given").
+    var fullDiskAccessWasGranted: Bool
+    var fullDiskAccessNoticeSent: Bool
+    var failureNoticeSent: Bool
+
+    static func initial(now: Date) -> SnapshotVerificationRecord {
+        SnapshotVerificationRecord(snapshotID: nil, lastAttemptAt: now, checkedAt: nil, stageAStatus: .unverified, stageAReason: nil, readBack: nil,
+                                   verifiedAt: nil, consecutiveFailures: 0, availableBytes: nil, availableForImportantUsageBytes: nil, totalBytes: nil,
+                                   fullDiskAccessWasGranted: false, fullDiskAccessNoticeSent: false, failureNoticeSent: false)
+    }
+
+    /// The one status to show: a stage A problem first, then the stage B result of the same snapshot, else `checked`.
+    var status: SnapshotVerificationStatus {
+        if stageAStatus != .checked { return stageAStatus }
+        if let readBack, readBack.snapshotID == snapshotID { return readBack.status }
+        return .checked
+    }
+
+    var failureReason: String? {
+        if stageAStatus != .checked { return stageAReason }
+        if let readBack, readBack.snapshotID == snapshotID { return readBack.reason ?? stageAReason }
+        return stageAReason
+    }
+
+    var durationMs: Int? { readBack?.durationMs }
+    var documentsCount: Int? { readBack.flatMap { $0.snapshotID == snapshotID ? $0.documentsCount : nil } }
+}
+
+/// One marker file RoamSwitch wrote: when, and its nonce. The app keeps the list; a snapshot is compared with the newest
+/// generation that existed when it was taken.
+struct SnapshotSentinelGeneration: Codable, Equatable {
+    let createdAt: Date
+    let nonce: String
+}
+
+enum SnapshotVerificationPolicy {
+    static let lowSpaceAbsoluteBytes: Int64 = 10 * 1_000_000_000
+    static let lowSpaceFraction = 0.05
+    /// Setting values (to be tuned on a real Mac): how often the read-back runs, when it is tried again, and the quiet
+    /// time after the app starts or the Mac wakes (the disk and Time Machine are busy then).
+    static let mountIntervalSeconds: TimeInterval = 24 * 3600
+    static let failureRetrySeconds: TimeInterval = 3600
+    static let busyRetrySeconds: TimeInterval = 15 * 60
+    static let otherRetrySeconds: TimeInterval = 3600
+    static let newSnapshotDelaySeconds: TimeInterval = 3600
+    static let quietSecondsAfterWake: TimeInterval = 90
+    /// A snapshot is named by the second: one taken right after the marker was written can look older than the marker.
+    static let sentinelToleranceSeconds: TimeInterval = 5
+    static let failuresBeforeNotice = 2
+    static let maxSentinelGenerations = 64
+    static let sentinelRelativePath = "Library/Application Support/RoamSwitch/snapshot-verify-sentinel.json"
+
+    /// Low when under 10 GB or under 5 % of the volume (the real free space, not counting purgeable space).
+    static func isLowSpace(availableBytes: Int64, totalBytes: Int64) -> Bool {
+        if availableBytes < lowSpaceAbsoluteBytes { return true }
+        guard totalBytes > 0 else { return false }
+        return Double(availableBytes) < Double(totalBytes) * lowSpaceFraction
+    }
+
+    struct StageAResult: Equatable {
+        let status: SnapshotVerificationStatus
+        let reason: String?
+    }
+
+    /// Stage A. First problem wins: the helper, permission, the snapshot, then free space (a warning on a `checked` result:
+    /// the snapshot is there, but macOS may purge it). None of these is a failure.
+    /// - `fullDiskAccess`: the helper's probe; nil when the helper did not answer.
+    static func stageA(fullDiskAccess: Bool?, recommendedExists: Bool, hasPreDamageRecord: Bool, space: VolumeSpace?) -> StageAResult {
+        guard let fullDiskAccess else { return StageAResult(status: .unavailable, reason: SnapshotVerificationReason.helperUnresponsive) }
+        if !fullDiskAccess { return StageAResult(status: .unavailable, reason: SnapshotVerificationReason.noFullDiskAccess) }
+        if !recommendedExists {
+            return StageAResult(status: .unavailable, reason: hasPreDamageRecord ? SnapshotVerificationReason.snapshotGone : SnapshotVerificationReason.noSnapshot)
+        }
+        if let space, isLowSpace(availableBytes: space.availableBytes, totalBytes: space.totalBytes) {
+            return StageAResult(status: .checked, reason: SnapshotVerificationReason.lowSpace)
+        }
+        return StageAResult(status: .checked, reason: nil)
+    }
+
+    static func applyStageA(previous: SnapshotVerificationRecord?, result: StageAResult, snapshotID: String?, space: VolumeSpace?, now: Date) -> SnapshotVerificationRecord {
+        var r = previous ?? .initial(now: now)
+        r.lastAttemptAt = now
+        r.snapshotID = snapshotID
+        r.stageAStatus = result.status
+        r.stageAReason = result.reason
+        r.availableBytes = space?.availableBytes
+        r.availableForImportantUsageBytes = space?.availableForImportantUsageBytes
+        r.totalBytes = space?.totalBytes
+        if result.status == .checked { r.checkedAt = now }
+        // Seen granted: a probe that answered "yes" (stage A got past the permission). The notice is armed again then.
+        if result.reason != SnapshotVerificationReason.noFullDiskAccess, result.reason != SnapshotVerificationReason.helperUnresponsive {
+            r.fullDiskAccessWasGranted = true
+            r.fullDiskAccessNoticeSent = false
+        }
+        return r
+    }
+
+    enum Notice: Equatable { case fullDiskAccessRevoked, sentinelMismatch, mountFailures }
+
+    /// The one notice due after this update, if any. Permission: only when it had been granted and was taken away, once,
+    /// until it is granted again (no notice when it was never given: the window already says so). A failed read-back: after
+    /// `failuresBeforeNotice` in a row, once per run of failures; a snapshot whose marker differs is told apart from one
+    /// that cannot be read.
+    static func noticeDue(previous: SnapshotVerificationRecord?, updated: SnapshotVerificationRecord) -> Notice? {
+        if updated.status == .unavailable, updated.failureReason == SnapshotVerificationReason.noFullDiskAccess,
+           updated.fullDiskAccessWasGranted, !updated.fullDiskAccessNoticeSent {
+            return .fullDiskAccessRevoked
+        }
+        if updated.status == .failed, !updated.failureNoticeSent, updated.consecutiveFailures >= failuresBeforeNotice,
+           updated.readBack?.at != previous?.readBack?.at {
+            let reason = updated.failureReason
+            return reason == SnapshotVerificationReason.sentinelMismatch || reason == SnapshotVerificationReason.sentinelSelfCheckFailed
+                ? .sentinelMismatch : .mountFailures
+        }
+        return nil
+    }
+
+    static func markNoticeSent(_ record: SnapshotVerificationRecord, _ notice: Notice) -> SnapshotVerificationRecord {
+        var r = record
+        switch notice {
+        case .fullDiskAccessRevoked: r.fullDiskAccessNoticeSent = true
+        case .sentinelMismatch, .mountFailures: r.failureNoticeSent = true
+        }
+        return r
+    }
+
+    // MARK: stage B
+
+    /// Whether the read-back is due. Never during the quiet time, never while the person has a snapshot open (the same
+    /// snapshot cannot be mounted twice). It does not depend on retention mode: reading creates and deletes nothing.
+    static func shouldRunMount(record: SnapshotVerificationRecord?, recommendedID: String?, now: Date, quietUntil: Date?, snapshotInUse: Bool) -> Bool {
+        guard let recommendedID, !snapshotInUse else { return false }
+        if let quietUntil, now < quietUntil { return false }
+        guard let last = record?.readBack else { return true }
+        let since = now.timeIntervalSince(last.at)
+        if since < 0 { return true }   // the clock moved back
+        if last.snapshotID != recommendedID { return since >= newSnapshotDelaySeconds }
+        switch last.status {
+        case .verified: return since >= mountIntervalSeconds
+        case .failed: return since >= failureRetrySeconds
+        default: return since >= (last.reason == SnapshotVerificationReason.mountBusy ? busyRetrySeconds : otherRetrySeconds)
+        }
+    }
+
+    /// The nonce the marker in `snapshotCreatedAt`'s snapshot must carry: the newest generation written by then. nil when
+    /// there is none (the snapshot is older than the first marker).
+    static func expectedNonce(history: [SnapshotSentinelGeneration], snapshotCreatedAt: Date) -> String? {
+        history
+            .filter { $0.createdAt <= snapshotCreatedAt.addingTimeInterval(sentinelToleranceSeconds) }
+            .max(by: { $0.createdAt < $1.createdAt })?.nonce
+    }
+
+    enum MountOutcome: Equatable {
+        case matched(durationMs: Int, documentsCount: Int?)
+        case mismatch
+        case selfCheckFailed
+        case notFound
+        case noFullDiskAccess
+        case busy
+        case noConsoleUser
+        case mountFailed
+        case snapshotGone
+    }
+
+    /// The exit code in a helper text such as `mount_apfs failed (77): ...`.
+    static func mountExitCode(inMessage message: String) -> Int32? {
+        guard message.hasPrefix("mount_apfs failed ("), let close = message.firstIndex(of: ")") else { return nil }
+        return Int32(message[message.index(message.startIndex, offsetBy: "mount_apfs failed (".count)..<close])
+    }
+
+    /// Reads what the helper answered. Classified by the mount's exit code: 77 is "no Full Disk Access" (the mount, not the
+    /// probe, is the authority), 75 is "in use". A text the app does not know counts as a mount failure.
+    static func outcome(helperError: String?, reply: SnapshotVerifyResult?, expectedNonce: String) -> MountOutcome {
+        if let error = helperError {
+            switch error {
+            case "sentinel not found": return .notFound
+            case "sentinel self-check failed": return .selfCheckFailed
+            case "no console user": return .noConsoleUser
+            default: break
+            }
+            switch mountExitCode(inMessage: error) {
+            case 77: return .noFullDiskAccess
+            case 75: return .busy
+            default: return RansomwareSnapshotMount.isBusyMessage(error) ? .busy : .mountFailed
+            }
+        }
+        guard let reply else { return .mountFailed }
+        return reply.nonce == expectedNonce ? .matched(durationMs: reply.durationMs, documentsCount: reply.documentsCount) : .mismatch
+    }
+
+    /// The record after a stage B try. A snapshot that went away, no permission, a busy snapshot, a missing console user and an
+    /// old or silent helper are not failures; they neither add to nor reset the run of failures.
+    static func applyReadBack(previous: SnapshotVerificationRecord?, snapshotID: String, status: SnapshotVerificationStatus, reason: String?, durationMs: Int?, documentsCount: Int?, now: Date) -> SnapshotVerificationRecord {
+        var r = previous ?? .initial(now: now)
+        r.lastAttemptAt = now
+        r.readBack = SnapshotReadBack(snapshotID: snapshotID, at: now, status: status, reason: reason, durationMs: durationMs, documentsCount: documentsCount)
+        switch status {
+        case .verified:
+            r.verifiedAt = now
+            r.consecutiveFailures = 0
+            r.failureNoticeSent = false
+        case .failed:
+            r.consecutiveFailures += 1
+        default:
+            break
+        }
+        return r
+    }
+
+    static func applyMount(previous: SnapshotVerificationRecord?, outcome: MountOutcome, snapshotID: String, now: Date) -> SnapshotVerificationRecord {
+        func make(_ status: SnapshotVerificationStatus, _ reason: String?, ms: Int? = nil, docs: Int? = nil) -> SnapshotVerificationRecord {
+            applyReadBack(previous: previous, snapshotID: snapshotID, status: status, reason: reason, durationMs: ms, documentsCount: docs, now: now)
+        }
+        switch outcome {
+        case .matched(let ms, let docs): return make(.verified, nil, ms: ms, docs: docs)
+        case .mismatch: return make(.failed, SnapshotVerificationReason.sentinelMismatch)
+        case .selfCheckFailed: return make(.failed, SnapshotVerificationReason.sentinelSelfCheckFailed)
+        case .notFound: return make(.failed, SnapshotVerificationReason.sentinelNotFound)
+        case .mountFailed: return make(.failed, SnapshotVerificationReason.mountFailed)
+        case .noFullDiskAccess: return make(.unavailable, SnapshotVerificationReason.noFullDiskAccess)
+        case .busy: return make(.unavailable, SnapshotVerificationReason.mountBusy)
+        case .noConsoleUser: return make(.unavailable, SnapshotVerificationReason.noConsoleUser)
+        case .snapshotGone: return make(.unavailable, SnapshotVerificationReason.snapshotGone)
+        }
+    }
+}
+
+/// The reply of the helper's `verifyRansomwareSnapshot` (JSON): the nonce of the marker file (its own checksum was checked
+/// inside the helper), the number of entries directly inside the Documents folder, and the time it took. Nothing else.
+struct SnapshotVerifyResult: Codable, Equatable {
+    let nonce: String
+    let documentsCount: Int?
+    let durationMs: Int
+}
+
+// MARK: - Restore rehearsal (stage C)
+
+enum SnapshotRehearsal {
+    static let folderPrefix = "_verify_test_"
+
+    /// `_verify_test_20261215-093045` (one folder per run, so nothing is ever reused or overwritten).
+    static func folderName(at date: Date, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return folderPrefix + f.string(from: date)
+    }
+
+    /// A folder this feature made: exactly the prefix and a timestamp, nothing else (so a delete can never
+    /// be pointed at another folder).
+    static func isRehearsalFolderName(_ name: String) -> Bool {
+        guard name.hasPrefix(folderPrefix) else { return false }
+        let tail = name.dropFirst(folderPrefix.count)
+        let parts = tail.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].count == 8, parts[1].count == 6 else { return false }
+        return tail.allSatisfy { $0.isNumber || $0 == "-" }
+    }
+
+    enum Result: Equatable {
+        case succeeded(durationMs: Int)
+        case contentDiffers
+        case extractFailed(String)
+    }
+
+    /// `extractedNonce`: the nonce read from the copy (nil when the copy is not a valid marker file).
+    static func evaluate(itemError: String?, extractedNonce: String?, expectedNonce: String, durationMs: Int) -> Result {
+        if let itemError { return .extractFailed(itemError) }
+        guard let extractedNonce else { return .contentDiffers }
+        return extractedNonce == expectedNonce ? .succeeded(durationMs: durationMs) : .contentDiffers
     }
 }

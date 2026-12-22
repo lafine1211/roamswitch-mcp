@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -105,9 +105,27 @@ public enum NotificationHistory {
     }
 
     private static func save(_ entries: [NotificationHistoryEntry], _ defaults: UserDefaults?) {
-        if let data = try? JSONEncoder().encode(entries) {
+        if let data = capped(entries) {
             store(defaults).set(data, forKey: key)
         }
+    }
+
+    /// The most the stored history takes. UserDefaults refuses a value of 4 MB or more ("invalid" in the log), and every record
+    /// reads and writes the whole list: a 10 MB history (9265, a Mac with a week of test detections) was read and written
+    /// again on the main thread for each notice. Past this, the oldest entries go first.
+    static let maxStoredBytes = 2_000_000
+
+    /// `entries` encoded, without the oldest ones when the whole is over `maxBytes`.
+    static func capped(_ entries: [NotificationHistoryEntry], maxBytes: Int = maxStoredBytes) -> Data? {
+        var kept = entries
+        for _ in 0..<8 {
+            guard let data = try? JSONEncoder().encode(kept) else { return nil }
+            if data.count <= maxBytes || kept.count <= 1 { return data }
+            // Keep about the share that fits, with a margin, the newest (at the end).
+            let share = Double(maxBytes) * 0.9 / Double(data.count)
+            kept = Array(kept.suffix(max(1, min(kept.count - 1, Int(Double(kept.count) * share)))))
+        }
+        return try? JSONEncoder().encode(kept)
     }
 
     static func isWithinRetention(_ entry: NotificationHistoryEntry, now: Date) -> Bool {

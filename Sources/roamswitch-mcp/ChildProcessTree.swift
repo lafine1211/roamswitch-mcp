@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.16 (build 252).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -78,35 +78,14 @@ enum ChildProcessTree {
     }
 
     private static func liveCommand(_ pid: Int32) -> (path: String, argv: [String])? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 8, size <= 1 << 20 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
-        return parseProcArgs2(Array(buffer.prefix(size)))
+        ProcArgsRead.buffer(pid: pid).flatMap { parseProcArgs2($0) }
     }
 
     /// `KERN_PROCARGS2`: a 4-byte argument count (little endian on arm64 and x86_64), the program path, NUL padding, then
     /// `argc` NUL-terminated arguments (the environment follows and is not read). nil when the bytes are not that.
     static func parseProcArgs2(_ bytes: [UInt8]) -> (path: String, argv: [String])? {
-        guard bytes.count > 8 else { return nil }
-        let argc = Int(bytes[0]) | Int(bytes[1]) << 8 | Int(bytes[2]) << 16 | Int(bytes[3]) << 24
-        guard argc >= 1, argc <= 4096 else { return nil }
-        var i = 4
-        while i < bytes.count, bytes[i] != 0 { i += 1 }
-        let path = String(decoding: bytes[4..<i], as: UTF8.self)
-        while i < bytes.count, bytes[i] == 0 { i += 1 }
-        var argv: [String] = []
-        var start = i
-        while i < bytes.count, argv.count < argc {
-            if bytes[i] == 0 {
-                argv.append(String(decoding: bytes[start..<i], as: UTF8.self))
-                start = i + 1
-            }
-            i += 1
-        }
-        guard argv.count == argc else { return nil }
-        return (path, argv)
+        guard let parsed = ProcArgsRead.parse(bytes), parsed.complete else { return nil }
+        return (parsed.path, parsed.argv)
     }
 
     // MARK: - Who belongs to a tree
