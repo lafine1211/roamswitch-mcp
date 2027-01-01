@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -18,9 +18,24 @@ import Security
 enum MCPCompanion {
     // MARK: - Shared helpers
 
-    /// `s` without control characters (a space stays), at most `n` characters.
+    /// `s` を `n` 文字以内にする。制御文字・行の区切り・見えない書式文字は、取り除かずに `\u{…}` の形で書く
+    /// (逆斜線はそのまま)。書いた形は途中で切らない。
     static func clip(_ s: String, _ n: Int) -> String {
-        String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || $0 == " " }.map(Character.init).prefix(n))
+        var out = String.UnicodeScalarView()
+        var count = 0
+        for scalar in s.unicodeScalars {
+            let piece: String.UnicodeScalarView
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator:
+                piece = "\\u{\(String(scalar.value, radix: 16))}".unicodeScalars
+            default:
+                piece = String.UnicodeScalarView([scalar])
+            }
+            count += piece.count
+            if count > n { break }
+            out.append(contentsOf: piece)
+        }
+        return String(out)
     }
 
     /// Every string value in `payload` except under the top-level `excludedKeys` (the tool's own fixed notes). What
@@ -65,9 +80,11 @@ enum MCPCompanion {
             var requireSignature = true
             var timeout: TimeInterval
             var maxOutputBytes: Int
+            /// 標準エラーの「#」で始まる行(途中の知らせ)を、失敗の理由に含めない。
+            var dropsNoteLines = false
 
             static let pathScope = Runner(candidates: ["/Applications/PathScope.app/Contents/MacOS/pathscope"],
-                                          timeout: 60, maxOutputBytes: 2 * 1024 * 1024)
+                                          timeout: 60, maxOutputBytes: 2 * 1024 * 1024, dropsNoteLines: true)
             static let accessScope = Runner(candidates: ["/Applications/AccessScope.app/Contents/MacOS/accessscope"],
                                             timeout: 120, maxOutputBytes: 4 * 1024 * 1024)
         }
@@ -99,6 +116,7 @@ enum MCPCompanion {
         static let signatureRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
 
         static func isSignedByThisDeveloper(path: String) -> Bool {
+            guard RegularFile.isSafeForSignatureCheck(atPath: path) else { return false }
             var code: SecStaticCode?
             var requirement: SecRequirement?
             guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
@@ -112,7 +130,7 @@ enum MCPCompanion {
             for path in runner.candidates where path.hasPrefix("/") {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { continue }
-                if isDir.boolValue { refused = refused ?? "\(path) is not a regular file"; continue }
+                if isDir.boolValue || RegularFile.isSpecial(atPath: path) { refused = refused ?? "\(path) is not a regular file"; continue }
                 guard FileManager.default.isExecutableFile(atPath: path) else { refused = refused ?? "\(path) is not executable"; continue }
                 if let mode = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]) as? Int, mode & 0o022 != 0 {
                     refused = refused ?? "\(path) can be written by the group or others"
@@ -161,8 +179,9 @@ enum MCPCompanion {
             stderrDone.enter()
             DispatchQueue.global().async {
                 let reader = errPipe.fileHandleForReading
-                while let chunk = try? reader.read(upToCount: 4096), !chunk.isEmpty {
-                    if stderrData.count < 4096 { stderrData.append(chunk.prefix(4096 - stderrData.count)) }
+                while let chunk = autoreleasepool(invoking: { try? reader.read(upToCount: 4096) }), !chunk.isEmpty {
+                    // 途中の知らせが先に続いても、後ろの失敗の理由が残る大きさにする。
+                    if stderrData.count < 64 * 1024 { stderrData.append(chunk.prefix(64 * 1024 - stderrData.count)) }
                 }
                 stderrDone.leave()
             }
@@ -170,7 +189,7 @@ enum MCPCompanion {
             var data = Data()
             var tooLarge = false
             let reader = outPipe.fileHandleForReading
-            while let chunk = try? reader.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            while let chunk = autoreleasepool(invoking: { try? reader.read(upToCount: 64 * 1024) }), !chunk.isEmpty {
                 data.append(chunk)
                 if data.count > runner.maxOutputBytes { tooLarge = true; ChildProcessTree.end(process, grace: 3); break }
             }
@@ -183,9 +202,13 @@ enum MCPCompanion {
             if tooLarge { return .failure(.outputTooLarge) }
             if process.terminationReason == .uncaughtSignal { return .failure(.killed) }
             if process.terminationStatus != 0 {
-                return .failure(.exit(process.terminationStatus, clip(String(decoding: stderrData, as: UTF8.self), 300)))
+                var message = String(decoding: stderrData, as: UTF8.self)
+                if runner.dropsNoteLines {
+                    message = message.components(separatedBy: "\n").filter { !$0.hasPrefix("#") }.joined(separator: "\n")
+                }
+                return .failure(.exit(process.terminationStatus, clip(message.trimmingCharacters(in: .whitespacesAndNewlines), 300)))
             }
-            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            guard let object = (try? OutsideJSON.object(with: data, maxDepth: OutsideJSON.maxRecursiveDepth)) as? [String: Any] else {
                 return .failure(.badOutput("the standard output is not a JSON object"))
             }
             return .success(object)
@@ -333,6 +356,22 @@ enum MCPCompanion {
             return "\(lead): \(why.joined(separator: "; "))."
         }
 
+        /// PathScope を動かせなかった・結果を読めなかったときの答え。経路がないとは読ませず、次にすることを添える。
+        static func failurePayload(_ f: ScopeRunner.Failure, user: String) -> [String: Any] {
+            var out = ScopeRunner.failurePayload(f, name: "PathScope", installPath: installPath, errorKey: "pathscopeError")
+            var note = out["mcpNote"] as? String ?? ""
+            if case .exit(3, _) = f { note = "PathScope's analysis failed (exit code 3), so there is no result." }
+            let next: String
+            switch f {
+            case .notInstalled, .notTrusted: next = "Install or reinstall PathScope."
+            default:
+                // sudo は付けない。アプリの中のプログラムは利用者が書き換えられる場所にある。
+                next = "Run \"\(installPath) --lang=en --start=\(user)\" in a terminal to see the error, and update PathScope if it repeats."
+            }
+            out["mcpNote"] = "\(note) The paths to root were NOT checked; this is not a sign that there are none. \(next)"
+            return out
+        }
+
         static func answer(arguments: [String: Any], caller: Caller, runner: ScopeRunner.Runner = .pathScope,
                            run: (ScopeRunner.Runner, [String]) -> Result<[String: Any], ScopeRunner.Failure> = ScopeRunner.run) -> Answer {
             if let extra = arguments.keys.first(where: { $0 != "start" }) {
@@ -355,9 +394,13 @@ enum MCPCompanion {
             }
             switch run(runner, argv(user: user)) {
             case .failure(let f):
-                let payload = ScopeRunner.failurePayload(f, name: "PathScope", installPath: installPath, errorKey: "pathscopeError")
+                let payload = failurePayload(f, user: user)
                 return .payload(payload, untrusted: payload["pathscopeError"] != nil)
             case .success(let report):
+                // 経路の一覧がないものを「経路 0 本」と読まない。
+                guard report["paths"] is [Any] else {
+                    return .payload(failurePayload(.badOutput("the report has no list of paths"), user: user), untrusted: false)
+                }
                 var payload = summarize(report)
                 payload["available"] = true
                 payload["analyzed"] = true
@@ -390,7 +433,7 @@ enum MCPCompanion {
             ["scan", "--auto", "--since", since, "--format", "brief-json", "--lang", "en", "--no-suppress"]
         }
 
-        /// Every string cut to `maxString` characters and without control characters; the JSON shape is kept.
+        /// Every string cut to `maxString` characters, control characters written out (`clip`); the JSON shape is kept.
         static func clean(_ v: Any) -> Any {
             if let s = v as? String { return clip(s, maxString) }
             if let a = v as? [Any] { return a.map(clean) }
@@ -547,6 +590,8 @@ enum MCPCompanion {
             var enforcement: LinkGuardEnforcement?
             /// The mode the content filter publishes (`linkfilter/mode`); nil when it cannot be read.
             var publishedMode: String?
+            /// root が持つ設定ファイルを読めなかった。`allowlist` は、保存した一覧ではない。
+            var settingsUnreadable = false
             /// `nil`: the event log could not be read. An absent file is the empty string.
             var eventsLog: String?
             var now: Date
@@ -562,7 +607,7 @@ enum MCPCompanion {
         /// The end of `path` as text: the empty string when the file does not exist, nil when it exists and cannot be read.
         static func readTail(path: String, maxBytes: Int = maxLogBytes) -> String? {
             guard FileManager.default.fileExists(atPath: path) else { return "" }
-            guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+            guard let handle = RegularFile.openForReading(atPath: path) else { return nil }
             defer { try? handle.close() }
             guard let size = try? handle.seekToEnd() else { return nil }
             let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
@@ -575,6 +620,7 @@ enum MCPCompanion {
         static func input(defaults: UserDefaults, stateDir: String, now: Date, enforcement: LinkGuardEnforcement?,
                           protected: ProtectedSettingsFile.ReadResult = .absent) -> Input {
             var input = Input(now: now)
+            if case .untrusted = protected { input.settingsUnreadable = true }
             input.configuredMode = defaults.string(forKey: modeKey)
             input.allowlist = ProtectedSettingsFile.effectiveValue(allowlistKey, read: protected, legacy: defaults) as? [String] ?? []
             input.allowExpiry = ProtectedSettingsFile.effectiveValue(allowExpiryKey, read: protected, legacy: defaults) as? [String: Double] ?? [:]
@@ -642,6 +688,7 @@ enum MCPCompanion {
             if enabled, let enforcement = i.enforcement, enforcement.isDegraded {
                 caveats.append("The system extension is not filtering (enforcement: \(enforcement.rawValue)): the guard falls back to the /etc/hosts block list, which browsers that encrypt their DNS (DoH) bypass.")
             }
+            if i.settingsUnreadable { caveats.append(ProtectedSettingsFile.unreadableNote) }
             if i.enforcement == nil { caveats.append("The app has not reported where the guard is enforced lately (it may not be running), so enforcement is unknown.") }
             var out: [String: Any] = [
                 "enabled": enabled,
@@ -672,9 +719,13 @@ enum MCPCompanion {
             var tailscaleExitNode: String
             var tailscaleKillSwitch: Bool
             var activeLevel: String
+            /// アプリが「Tailscale を待っている」と記録してからの秒数。記録がなければ nil。
+            var tailscaleWaitingSecondsAgo: Int? = nil
+            /// アプリが `activeLevel` を記録してからの秒数。nil なら、設定から計算した値。
+            var levelSecondsAgo: Int? = nil
         }
 
-        static func input(defaults: UserDefaults, activeLevel: String) -> Input {
+        static func input(defaults: UserDefaults, activeLevel: String, levelSecondsAgo: Int? = nil, now: Date = Date()) -> Input {
             let stored = (defaults.string(forKey: "RoamSwitch.VPNBackend") ?? "").lowercased()
             let port = defaults.integer(forKey: "RoamSwitch.WireGuardEndpointPort")
             return Input(
@@ -684,7 +735,9 @@ enum MCPCompanion {
                 wireGuardEndpointPort: port > 0 ? port : nil,
                 tailscaleExitNode: defaults.string(forKey: "RoamSwitch.VPNTailscaleExitNode") ?? "",
                 tailscaleKillSwitch: defaults.bool(forKey: "RoamSwitch.VPNTailscaleKillSwitch"),
-                activeLevel: activeLevel)
+                activeLevel: activeLevel,
+                tailscaleWaitingSecondsAgo: TailscaleWaitRecord.secondsAgo(defaults: defaults, now: now),
+                levelSecondsAgo: levelSecondsAgo)
         }
 
         static func payload(_ i: Input) -> [String: Any] {
@@ -696,21 +749,34 @@ enum MCPCompanion {
             if let host = i.wireGuardEndpointHost, !host.isEmpty {
                 wireguard["endpoint"] = i.wireGuardEndpointPort.map { "\(clip(host, 200)):\($0)" } ?? clip(host, 200)
             }
+            let waited = tailscale ? i.tailscaleWaitingSecondsAgo : nil
+            var tailscaleState: [String: Any] = ["exitNodeConfigured": !i.tailscaleExitNode.isEmpty, "killSwitchEnabledInSettings": i.tailscaleKillSwitch]
+            var note = ""
+            if let waited {
+                tailscaleState["waitingForTailscale"] = true
+                tailscaleState["waitingReportedSecondsAgo"] = waited
+                note = "; the app reported \(waited) s ago that it is waiting for Tailscale to become usable and will then connect by itself"
+            }
+            let levelSource = i.levelSecondsAgo.map { "as the app reported \($0) s ago" } ?? "calculated from the settings"
             return [
                 "vpnOnUntrustedEnabled": enabled,
                 "backend": i.backend,
                 "activeLevel": i.activeLevel,
+                "activeLevelSource": i.levelSecondsAgo == nil ? "calculated" : "app",
+                "activeLevelReportedSecondsAgo": i.levelSecondsAgo.map { $0 as Any } ?? NSNull(),
                 "tunnelExpectedNow": expected,
                 "tunnelUp": NSNull(),
                 "killSwitchArmed": NSNull(),
                 "killSwitchVerified": NSNull(),
                 "wireguard": wireguard,
-                "tailscale": ["exitNodeConfigured": !i.tailscaleExitNode.isEmpty, "killSwitchEnabledInSettings": i.tailscaleKillSwitch],
-                "summary": "VPN on untrusted networks: \(enabled ? "on" : "off") (\(i.backend)); the tunnel is expected up now: \(expected ? "yes" : "no") (it is brought up only at the lockdown level, now \(i.activeLevel)); whether it is up cannot be read from this process",
+                "tailscale": tailscaleState,
+                "summary": "VPN on untrusted networks: \(enabled ? "on" : "off") (\(i.backend)); the tunnel is expected up now: \(expected ? "yes" : "no") (it is brought up only at the lockdown level, now \(i.activeLevel), \(levelSource)); whether it is up cannot be read from this process\(note)",
                 "caveats": [
                     "Settings only: whether the tunnel is actually up and whether the kill-switch rules are loaded are held by the app and its root helper, so tunnelUp, killSwitchArmed and killSwitchVerified are null here.",
                     "The daemon brings the tunnel up only at the lockdown level (and, for WireGuard, with a configuration imported; for Tailscale, with an exit node chosen); tunnelExpectedNow is that rule applied to the settings.",
-                    "activeLevel is the manual override, or the level used away from trusted networks: the current gateway is not looked up here, so on a trusted network the level in force may differ.",
+                    i.levelSecondsAgo != nil
+                        ? "activeLevel is the level the app is applying, as it last reported."
+                        : "activeLevel is a calculated value: the app has not reported the level it applies in the last few minutes (it may not be running), so this is the manual override, or the level used away from trusted networks. The current gateway is not looked up here, so the level in force may differ, and so may tunnelExpectedNow.",
                 ],
             ]
         }
@@ -811,7 +877,9 @@ enum MCPCompanion {
                 "passed_count": passed,
                 "violations": violations,
                 "last_checked_at": iso,
+                // 比べられたファイルだけの結果。全部を比べたかは `all_files_compared` を見る。
                 "is_healthy": violations.isEmpty,
+                "all_files_compared": skipped == 0,
                 "skipped_unreadable": skipped,
             ] as [String: Any]
             if skipped > 0 {

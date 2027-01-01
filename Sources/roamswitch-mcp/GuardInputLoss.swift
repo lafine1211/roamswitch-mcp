@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -20,6 +20,12 @@ public enum GuardInputLoss {
         return last
     }
 
+    /// The newest loss is a time when RoamSwitch itself was not running (the app or the helper), not input dropped while it ran.
+    public static func lastLossWasDowntime(forGuard key: String, records: [String: GuardReaderHealth], now: Double) -> Bool {
+        guard let last = lastLossAt(forGuard: key, records: records, now: now) else { return false }
+        return GuardReaderHealthStore.sourceIDs(forGuard: key).contains { records[$0]?.lastDownAt == last }
+    }
+
     /// An English sentence (it is for an LLM that reads `get_guard_status`); nil when the guard has no recent loss to name.
     public static func summary(forGuard key: String, records: [String: GuardReaderHealth], now: Double) -> String? {
         guard let last = lastLossAt(forGuard: key, records: records, now: now) else { return nil }
@@ -28,6 +34,10 @@ public enum GuardInputLoss {
         let gaps = readers.map(\.gaps).reduce(0, +)
         let minutes = max(0, Int((now - last) / 60))
         let iso = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: last))
+        if lastLossWasDowntime(forGuard: key, records: records, now: now) {
+            return "RoamSwitch was not running for a time within the last 24 hours (the last time began at \(iso), \(minutes) minutes ago). "
+                + "What happened in that time was not seen. It reads on again after 24 hours without a new interruption."
+        }
         var text = "Input was lost within the last 24 hours: the last loss was at \(iso) (\(minutes) minutes ago)."
         if dropped > 0 { text += " Lines dropped in all since the counter began: \(dropped)." }
         if gaps > 0 { text += " Interruptions in all: \(gaps)." }

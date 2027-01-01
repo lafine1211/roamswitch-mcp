@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -16,6 +16,9 @@ enum LinkGuardHosts {
     /// `/etc/hosts` stays fast well past this, but cap so a runaway feed can
     /// never wedge name resolution.
     static let maxDomains = 60_000
+
+    /// `hosts` に、RoamSwitch が書いた節があるか。
+    static func hasSection(_ hosts: String) -> Bool { hosts.components(separatedBy: "\n").contains(beginMarker) }
 
     /// The lines of `hosts` with any existing managed section (and its trailing
     /// blank lines) removed.

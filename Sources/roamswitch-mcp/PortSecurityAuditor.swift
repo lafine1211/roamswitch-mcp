@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -49,20 +49,17 @@ final class PortSecurityAuditor {
     /// UserDefaults(アプリと MCP サーバーが共有)に、RoamSwitch が「外部LANから隔離」したポートを保存するキー。
     static let isolatedPortsDefaultsKey = "RoamSwitch.IsolatedDevPorts"
 
-    /// `isPortIsolated`: このポートを RoamSwitch が 127.0.0.1 専用に隔離している(`DevServerIsolator`)。
-    /// アプリのファイアウォールの許可リストにいる Docker などでも、隔離が効いていれば外からは届かない
-    /// (LAN の別の機械から接続を試して、タイムアウトになることを確かめた)ので、遮断されているものとして判定する。
+    /// `rules`: いま効いている受信の規則。RoamSwitch が隔離しているポートは、アプリがファイアウォールの許可リストにいても外からは届かない
+    /// (LAN の別の機械から接続を試して、タイムアウトになることを確かめた)。隔離がなければ、許可リストのアプリには届く。
     func auditPort(
         portInfo: ListeningPortInfo,
-        isFirewallBlocking firewallBlockAll: Bool,
-        isPortIsolated: Bool = false,
+        rules: PortReach.Rules,
         completion: @escaping (PortSecurityAuditResult) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             var findings: [PortAuditFinding] = []
-            // "Block all incoming" does not hold back an app on the firewall's allow list (Docker Desktop, measured by a
-            // Sensor on the LAN), so such a port is judged as exposed.
-            let isFirewallBlocking = isPortIsolated || (firewallBlockAll && !FirewallAllowList.allowsIncoming(executablePath: portInfo.executablePath))
+            let reach = PortReach.of(portInfo, rules)
+            let isFirewallBlocking = reach.isKeptOut
 
             // 1. Binding Interface Exposure Audit (0.0.0.0 vs 127.0.0.1)
             if portInfo.isGloballyExposed {
@@ -73,12 +70,26 @@ final class PortSecurityAuditor {
                         description: loc("プロセスが0.0.0.0（全インターフェース）で待ち受けています。RoamSwitchのファイアウォールにより外部遮断中ですが、設定自体を見直してください。"),
                         recommendation: loc("開発サーバーの起動オプションでホストを 127.0.0.1 (localhost) に限定してください（例: --host 127.0.0.1 または app.listen(port, '127.0.0.1')）。")
                     ))
+                } else if reach == .unknown {
+                    findings.append(PortAuditFinding(
+                        title: loc("0.0.0.0 バインド（全LAN公開設定）"),
+                        riskLevel: .warning,
+                        description: reach.statusText,
+                        recommendation: reach.advice(for: portInfo) ?? ""
+                    ))
+                } else if reach == .tailscaleOnly {
+                    findings.append(PortAuditFinding(
+                        title: loc(Self.tailscaleTitleKey),
+                        riskLevel: .warning,
+                        description: loc(Self.tailscaleBodyKey),
+                        recommendation: reach.advice(for: portInfo) ?? ""
+                    ))
                 } else {
                     findings.append(PortAuditFinding(
                         title: loc("0.0.0.0 バインド（同一Wi-Fi・LANに完全露出中）"),
                         riskLevel: .critical,
-                        description: loc("同一ネットワーク（Wi-Fi）に接続している他のPCやスマホから、このポートへのアクセスが可能です。"),
-                        recommendation: loc("直ちにバインド先を 127.0.0.1 (localhost) に変更するか、RoamSwitchでファイアウォール（標準保護または最大ロックダウン）を有効にしてください。")
+                        description: reach == .allowListed ? loc(Self.allowListedBodyKey) : loc("同一ネットワーク（Wi-Fi）に接続している他のPCやスマホから、このポートへのアクセスが可能です。"),
+                        recommendation: reach.advice(for: portInfo) ?? loc("直ちにバインド先を 127.0.0.1 (localhost) に変更するか、RoamSwitchでファイアウォール（標準保護または最大ロックダウン）を有効にしてください。")
                     ))
                 }
             } else {
@@ -149,6 +160,10 @@ final class PortSecurityAuditor {
             completion(result)
         }
     }
+
+    static let allowListedBodyKey = "同じネットワークのほかの端末から、このポートに接続できます。RoamSwitch の保護レベルは外からの受信を止めていますが、このプログラムは macOS のファイアウォールの許可リストにあるため、遮断されません。"
+    static let tailscaleTitleKey = "0.0.0.0 バインド（Tailscale の端末から接続可能）"
+    static let tailscaleBodyKey = "標準保護で、Tailscale 経由の受信を通す設定にしているため、Tailscale の端末からこのポートに接続できます。同じ LAN からの接続は遮断しています。"
 
     // MARK: - Proactive critical-exposure alerting
 

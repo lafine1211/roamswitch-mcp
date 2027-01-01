@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -64,10 +64,8 @@ final class NetworkHistoryGuard {
         load()
     }
 
-    private static func defaultStoreURL() -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
-            .appendingPathComponent("network_history.json")
+    static func defaultStoreURL() -> URL? {
+        StorePaths.roamSwitch.appendingPathComponent("network_history.json")
     }
 
     // MARK: - Read-only snapshot (RoamSwitchMCPServer `get_network_history`)

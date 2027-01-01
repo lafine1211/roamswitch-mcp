@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -209,7 +209,7 @@ enum RoamSwitchThreatBriefsContent {
     aliases: [APT-C-43]
     macos_realism: "confirmed: ESET documents Machete as having a legitimate macOS implant build, used in Latin America"
     entry_vector: "USB/removable-media propagation, spearphish"
-    roamswitch_coverage: "USB storage guard (an unlisted external drive is mounted read-only and asked about) is the most relevant existing control for propagation by removable media; the USB keyboard guard (BadUSB, a device posing as a keyboard) is a different control"
+    roamswitch_coverage: "USB storage guard (an unlisted external drive is asked about and not mounted until the person answers; without the system extension it is mounted read-only) is the most relevant existing control for propagation by removable media; the USB keyboard guard (BadUSB, a device posing as a keyboard) is a different control"
     scenario_on_personal_mac: |-
       A USB drive shared within an organization carries a self-propagating payload between Macs.
     reference_report_paths:

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -113,10 +113,11 @@ enum AgentSetupBaseline {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
               let size = (attrs[.size] as? NSNumber)?.intValue else { return nil }
         if size > maxHashedBytes { return "size:\(size)" }
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        guard let handle = RegularFile.openForReading(atPath: path) else { return nil }
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        // 読んだ分をその都度解放する(解放しないと、読み終わるまでファイル全体がメモリに残る)。
+        while let chunk = autoreleasepool(invoking: { try? handle.read(upToCount: 1 << 20) }), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -243,9 +244,7 @@ enum AgentSetupBaseline {
     // MARK: - Storage
 
     static var defaultURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
-        return support.appendingPathComponent("RoamSwitch/agent_setup_baseline.json")
+        return StorePaths.roamSwitch.appendingPathComponent("agent_setup_baseline.json")
     }
 
     static func load(from url: URL = defaultURL) -> Store? {

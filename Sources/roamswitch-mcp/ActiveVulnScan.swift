@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -19,7 +19,8 @@ import Network
 /// Safety invariants (same as the Linux implementation):
 /// - Every target is `127.0.0.1` only. Targets are derived exclusively from this
 ///   machine's own `ListeningPortMonitor` output.
-/// - Every probe is a single connection attempt with a short timeout and no retries.
+/// - Every probe is a single connection attempt with a short timeout and no retries (a connection that never left this
+///   Mac because its local port was taken is made again from another port, see `connectLoopback`).
 /// - Every probe is read-only: it asks "are you there, unauthenticated?" and nothing
 ///   else. No write/delete/config-changing command is ever sent.
 /// - Disabled unless `UserDefaults.standard.bool(forKey: "RoamSwitch.ActiveVulnScanEnabled")`
@@ -28,6 +29,8 @@ import Network
 public enum ActiveVulnScan {
 
     static let enabledDefaultsKey = "RoamSwitch.ActiveVulnScanEnabled"
+    /// オフのときの案内。アプリの画面と MCP で同じ文を使う。
+    static let turnOnKey = "実証型脆弱性診断は、はじめはオフです。メニュー「ポート・デバイス監視」→「実証型脆弱性診断（能動的到達確認）」をオンにしてから実行してください。"
 
     /// The app's own preferences domain, which the MCP server reads by suite name too.
     static var isEnabled: Bool {
@@ -133,9 +136,8 @@ public enum ActiveVulnScan {
 
     /// Pure path computation — no side effects, matching
     /// `ContainmentIncidentTimeline.storeURL`'s convention.
-    private static var probeLogURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+    static var probeLogURL: URL {
+        StorePaths.roamSwitch
             .appendingPathComponent("active_vuln_scan_log.json")
     }
 
@@ -366,33 +368,70 @@ public enum ActiveVulnScan {
         return message
     }
 
+    /// 127.0.0.1 の `port` へつないだ接続を返す。つながらなければ `nil`。
+    ///
+    /// macOS が選んだ送信元ポートがすでに使われていると、接続は相手に届く前に「Address already in use」で
+    /// 止まる。相手のサービスの答えではないので、別の送信元ポートでつなぎ直す(`timeout` は全体の上限)。
+    /// `firstLocalPort` は、その状態を試験で作るためのもの。
+    static func connectLoopback(port: Int, timeout: TimeInterval, firstLocalPort: UInt16? = nil) -> NWConnection? {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
+        let deadline = DispatchTime.now() + timeout
+        var localPort = firstLocalPort
+        for _ in 0..<5 {
+            let parameters = NWParameters.tcp
+            if let local = localPort.flatMap(NWEndpoint.Port.init(rawValue:)) {
+                parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: local)
+            }
+            let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: parameters)
+            let settled = DispatchSemaphore(value: 0)
+            let lock = NSLock()
+            var ready = false
+            var localPortTaken = false
+            connection.stateUpdateHandler = { state in
+                lock.lock(); defer { lock.unlock() }
+                switch state {
+                case .ready:
+                    ready = true
+                    settled.signal()
+                case .waiting(.posix(.EADDRINUSE)), .failed(.posix(.EADDRINUSE)):
+                    localPortTaken = true
+                    settled.signal()
+                case .failed, .cancelled:
+                    settled.signal()
+                default:
+                    break
+                }
+            }
+            connection.start(queue: DispatchQueue.global(qos: .utility))
+            _ = settled.wait(timeout: deadline)
+            lock.lock()
+            let (isReady, isTaken) = (ready, localPortTaken)
+            lock.unlock()
+            if isReady { return connection }
+            connection.cancel()
+            guard isTaken, DispatchTime.now() < deadline else { return nil }
+            localPort = UInt16.random(in: 49152...65535)
+        }
+        return nil
+    }
+
     /// Opens a single TCP connection to `127.0.0.1:port`, writes `payload`, reads
     /// whatever comes back within `timeout`, and closes. Returns `nil` on any
     /// connection/timeout failure — never a `Bool`, since an inconclusive probe must
     /// never be treated as evidence either way.
     private static func sendRawTCP(port: Int, payload: Data, timeout: TimeInterval) -> Data? {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
-        let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
+        let deadline = DispatchTime.now() + timeout
+        guard let connection = connectLoopback(port: port, timeout: timeout) else { return nil }
         let semaphore = DispatchSemaphore(value: 0)
         var result: Data?
 
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                connection.send(content: payload, completion: .contentProcessed { _ in
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
-                        result = data
-                        semaphore.signal()
-                    }
-                })
-            case .failed, .cancelled:
+        connection.send(content: payload, completion: .contentProcessed { _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                result = data
                 semaphore.signal()
-            default:
-                break
             }
-        }
-        connection.start(queue: DispatchQueue.global(qos: .utility))
-        _ = semaphore.wait(timeout: .now() + timeout)
+        })
+        _ = semaphore.wait(timeout: deadline)
         connection.cancel()
         return result
     }
@@ -418,9 +457,9 @@ public enum ActiveVulnScan {
     /// number is never cut up by chunk framing. `nil` = no response at all; `status == nil` =
     /// the peer answered something that is not HTTP.
     static func httpGet(port: Int, path: String, timeout: TimeInterval) -> (status: Int?, body: String)? {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
+        let deadline = DispatchTime.now() + timeout
+        guard let connection = connectLoopback(port: port, timeout: timeout) else { return nil }
         let request = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
-        let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
         let semaphore = DispatchSemaphore(value: 0)
         let lock = NSLock()
         var received = Data()
@@ -443,18 +482,8 @@ public enum ActiveVulnScan {
                 }
             }
         }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                connection.send(content: Data(request.utf8), completion: .contentProcessed { _ in receiveMore() })
-            case .failed, .cancelled:
-                finish()
-            default:
-                break
-            }
-        }
-        connection.start(queue: DispatchQueue.global(qos: .utility))
-        _ = semaphore.wait(timeout: .now() + timeout)
+        connection.send(content: Data(request.utf8), completion: .contentProcessed { _ in receiveMore() })
+        _ = semaphore.wait(timeout: deadline)
         connection.cancel()
 
         lock.lock(); let raw = received; lock.unlock()
@@ -490,7 +519,7 @@ public enum ActiveVulnScan {
             let sizeText = String(decoding: bytes[i..<lineEnd], as: UTF8.self).split(separator: ";").first.map(String.init) ?? ""
             guard let size = Int(sizeText.trimmingCharacters(in: .whitespaces), radix: 16), size > 0 else { break }
             let start = lineEnd + 2
-            let end = min(start + size, bytes.count)
+            let end = size < bytes.count - start ? start + size : bytes.count
             out.append(contentsOf: bytes[start..<end])
             i = end
             if i + 1 < bytes.count, bytes[i] == 13, bytes[i + 1] == 10 { i += 2 }
@@ -621,44 +650,33 @@ public enum ActiveVulnScan {
     /// RFB handshake up to the security-type list only; never selects a type, so no
     /// session is established. `true` when security type 1 ("None") is offered.
     static func probeVNCNoAuth(port: Int, timeout: TimeInterval = 2.0) -> Bool? {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
-        let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
-        let queue = DispatchQueue.global(qos: .utility)
+        let deadline = DispatchTime.now() + timeout
+        guard let connection = connectLoopback(port: port, timeout: timeout) else { return nil }
         let done = DispatchSemaphore(value: 0)
         var result: Bool?
 
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                connection.receive(minimumIncompleteLength: 12, maximumLength: 12) { data, _, _, _ in
-                    guard let ver = data, ver.count == 12, ver.prefix(4) == Data("RFB ".utf8) else {
-                        result = data == nil ? nil : false
-                        done.signal()
-                        return
-                    }
-                    let minor = Int(String(decoding: ver[8..<11], as: UTF8.self)) ?? 0
-                    let reply = minor < 7 ? "RFB 003.003\n" : "RFB 003.008\n"
-                    connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in
-                        connection.receive(minimumIncompleteLength: 1, maximumLength: 300) { types, _, _, _ in
-                            defer { done.signal() }
-                            guard let types = types, !types.isEmpty else { return }
-                            if minor < 7 {
-                                result = types.count >= 4 && types.prefix(4) == Data([0, 0, 0, 1])
-                            } else {
-                                let count = Int(types[0])
-                                result = count > 0 && types.dropFirst().prefix(count).contains(1)
-                            }
-                        }
-                    })
-                }
-            case .failed, .cancelled:
+        connection.receive(minimumIncompleteLength: 12, maximumLength: 12) { data, _, _, _ in
+            guard let ver = data, ver.count == 12, ver.prefix(4) == Data("RFB ".utf8) else {
+                result = data == nil ? nil : false
                 done.signal()
-            default:
-                break
+                return
             }
+            let minor = Int(String(decoding: ver[8..<11], as: UTF8.self)) ?? 0
+            let reply = minor < 7 ? "RFB 003.003\n" : "RFB 003.008\n"
+            connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 300) { types, _, _, _ in
+                    defer { done.signal() }
+                    guard let types = types, !types.isEmpty else { return }
+                    if minor < 7 {
+                        result = types.count >= 4 && types.prefix(4) == Data([0, 0, 0, 1])
+                    } else {
+                        let count = Int(types[0])
+                        result = count > 0 && types.dropFirst().prefix(count).contains(1)
+                    }
+                }
+            })
         }
-        connection.start(queue: queue)
-        _ = done.wait(timeout: .now() + timeout)
+        _ = done.wait(timeout: deadline)
         connection.cancel()
         return result
     }
@@ -743,8 +761,7 @@ public enum ActiveVulnScan {
     /// only). Preferred over the bundled baseline when present and its `mapVersion` is
     /// newer — mirrors `roamswitch-core::active_vuln_scan::load_cve_map` exactly.
     static let updatedCVEMapURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+        let base = StorePaths.roamSwitch
         return base.appendingPathComponent("active_vuln_cve_map.json")
     }()
 
@@ -874,7 +891,7 @@ public enum ActiveVulnScan {
         if path.hasSuffix("swagger-ui/index.html") { return lower.contains("swagger-ui") }
         if lower.hasPrefix("{") || lower.hasPrefix("[") {
             guard let data = String(trimmed).data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) else { return false }
+                  let json = try? OutsideJSON.object(with: data) else { return false }
             if let array = json as? [Any] { return !array.isEmpty }
             if let object = json as? [String: Any] {
                 // A short object of status words is an error or a notice, not data.
@@ -888,16 +905,22 @@ public enum ActiveVulnScan {
 
     /// Asks each of `unauthAdminPaths` once. `path` is the first one that answered like an open admin surface;
     /// `answered` is false when no request got any answer (the check is then inconclusive, not "safe").
+    /// 段数の上限を超えて読まなかった答えがあり、ほかに開いた所が無いときも false。
     static func unauthAdminPath(port: Int, timeout: TimeInterval = 2.0) -> (path: String?, answered: Bool) {
         var answered = false
+        var unjudged = false
         for path in unauthAdminPaths {
             guard let response = httpGet(port: port, path: path, timeout: timeout) else { continue }
             answered = true
             if let status = response.status, isOpenAdminResponse(path: path, status: status, body: response.body) {
                 return (path, true)
             }
+            if response.status == 200 {
+                let body = response.body.drop(while: { $0.isWhitespace })
+                if body.hasPrefix("{") || body.hasPrefix("["), OutsideJSON.exceedsLimit(Data(body.utf8)) { unjudged = true }
+            }
         }
-        return (nil, answered)
+        return (nil, answered && !unjudged)
     }
 
     /// A handful of common path-traversal encodings against the root path, targeting

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -283,8 +283,7 @@ public enum ExecMCPMailbox {
 
     /// `~/Library/Application Support/RoamSwitch/ExecMCPIPC` of the current user.
     public static var defaultDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/RoamSwitch/ExecMCPIPC", isDirectory: true)
+        StorePaths.roamSwitch.appendingPathComponent("ExecMCPIPC", isDirectory: true)
     }
 
     /// Only canonical UUID strings are accepted as ids (they become file names).
@@ -320,7 +319,7 @@ public enum ExecMCPMailbox {
     /// Reads a regular file of at most `max` bytes without ever loading more (a same-user process
     /// could plant an arbitrarily large file). nil = missing, not a regular file, or too large.
     static func readBounded(_ url: URL, max: Int) -> Data? {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard let h = RegularFile.openForReading(atPath: url.path) else { return nil }
         defer { try? h.close() }
         var st = stat()
         guard fstat(h.fileDescriptor, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int(st.st_size) <= max else { return nil }
@@ -388,6 +387,31 @@ public enum ExecMCPMailbox {
     }
 }
 
+// MARK: - ファイルの記録に、コマンドラインと親を添える
+
+/// ファイルに触れたプロセスの記録に、実行の記録からコマンドラインと親のプログラムを添える。番号だけでは決めない。番号は使い回されるので、
+/// プログラム、時刻、起動、親がどれも合う記録だけを使い、合うものがなければ何も添えない(別のプロセスの名前を出さない)。
+public enum ExecActorMatch {
+    /// `records`: 同じ番号の `exec` の記録。順は問わない。
+    public static func run(of event: FileActorRecord, in records: [ExecEventRecord], boot: Double? = ExecBoot.time()) -> ExecEventRecord? {
+        guard let run = newest(pid: event.pid, notAfter: event.time + 1, in: records, boot: boot),
+              run.path == event.processPath,
+              // 親が先に終わったプロセスは、launchd(1)に引き取られる。
+              event.ppid == run.ppid || event.ppid == 1 else { return nil }
+        return run
+    }
+
+    /// `run` を始めた親。親の番号の、その時点でいちばん新しい記録。
+    public static func parent(of run: ExecEventRecord, in records: [ExecEventRecord], boot: Double? = ExecBoot.time()) -> ExecEventRecord? {
+        newest(pid: run.ppid, notAfter: run.time, in: records, boot: boot)
+    }
+
+    private static func newest(pid: Int32, notAfter time: Double, in records: [ExecEventRecord], boot: Double?) -> ExecEventRecord? {
+        records.filter { $0.kind == "exec" && $0.pid == pid && $0.time <= time && ExecBoot.same($0.time, time, boot: boot) }
+            .max { ($0.time, $0.seq) < ($1.time, $1.seq) }
+    }
+}
+
 // MARK: - What an account may see of the log
 
 /// The exec log is root-only and holds every account's processes. A request that came through the MCP mailbox (any process of the account can
@@ -404,8 +428,9 @@ public enum ExecViewerScope {
     public static func firstPassUIDs(_ viewer: UInt32) -> Set<UInt32> { [viewer, 0] }
 
     /// The record of `pid` in force at `time`: the newest one not after it.
-    private static func latest(pid: Int32, at time: Double, in byPid: [Int32: [ExecEventRecord]]) -> ExecEventRecord? {
-        byPid[pid]?.last { $0.time <= time }
+    /// 前の起動の記録は、番号が同じでも別のプロセスなので使わない。
+    private static func latest(pid: Int32, at time: Double, boot: Double?, in byPid: [Int32: [ExecEventRecord]]) -> ExecEventRecord? {
+        byPid[pid]?.last { $0.time <= time && ExecBoot.same($0.time, time, boot: boot) }
     }
 
     private static func index(_ history: [ExecEventRecord]) -> [Int32: [ExecEventRecord]] {
@@ -415,11 +440,11 @@ public enum ExecViewerScope {
         return m
     }
 
-    private static func ancestorIsViewers(of r: ExecEventRecord, viewer: UInt32, index: [Int32: [ExecEventRecord]]) -> Bool {
+    private static func ancestorIsViewers(of r: ExecEventRecord, viewer: UInt32, boot: Double?, index: [Int32: [ExecEventRecord]]) -> Bool {
         var current = r.ppid
         var at = r.time
         for _ in 0..<maxDepth {
-            guard current > 1, let rec = latest(pid: current, at: at, in: index) else { return false }
+            guard current > 1, let rec = latest(pid: current, at: at, boot: boot, in: index) else { return false }
             if rec.uid == viewer { return true }
             current = rec.ppid
             at = rec.time
@@ -427,19 +452,21 @@ public enum ExecViewerScope {
         return false
     }
 
-    public static func visible(_ events: [ExecEventRecord], viewer: UInt32, history: [ExecEventRecord]) -> [ExecEventRecord] {
+    public static func visible(_ events: [ExecEventRecord], viewer: UInt32, history: [ExecEventRecord],
+                               boot: Double? = ExecBoot.time()) -> [ExecEventRecord] {
         let idx = index(history + events)
         return events.filter { r in
             if r.uid == viewer { return true }
-            return r.uid == 0 && ancestorIsViewers(of: r, viewer: viewer, index: idx)
+            return r.uid == 0 && ancestorIsViewers(of: r, viewer: viewer, boot: boot, index: idx)
         }
     }
 
     /// The process `pid` (at `time`) is the account's own, or root's and started by one of the account's.
-    public static func ownsProcess(pid: Int32, at time: Double, viewer: UInt32, history: [ExecEventRecord]) -> Bool {
+    public static func ownsProcess(pid: Int32, at time: Double, viewer: UInt32, history: [ExecEventRecord],
+                                   boot: Double? = ExecBoot.time()) -> Bool {
         let idx = index(history)
-        guard let rec = latest(pid: pid, at: time + 1, in: idx) else { return false }
+        guard let rec = latest(pid: pid, at: time + 1, boot: boot, in: idx) else { return false }
         if rec.uid == viewer { return true }
-        return rec.uid == 0 && ancestorIsViewers(of: rec, viewer: viewer, index: idx)
+        return rec.uid == 0 && ancestorIsViewers(of: rec, viewer: viewer, boot: boot, index: idx)
     }
 }

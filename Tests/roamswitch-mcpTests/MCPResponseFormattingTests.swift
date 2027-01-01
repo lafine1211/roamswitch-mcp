@@ -1,20 +1,20 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
 
 /// Covers the pure/near-pure formatting functions behind the
 /// `RoamSwitchMCPServer` CLI's tool responses. Uses a dedicated
-/// `UserDefaults(suiteName:)` per test (cleared in tearDown) rather than
+/// `TestScratch` suite per test (cleared in tearDown) rather than
 /// `.standard`, since these functions read real UserDefaults keys and must
 /// not depend on — or pollute — this machine's actual RoamSwitch settings.
 final class MCPResponseFormattingTests: XCTestCase {
     private var defaults: UserDefaults!
-    private let suiteName = "MCPResponseFormattingTests"
+    private let suiteName = TestScratch.suiteName("MCPResponseFormattingTests")
 
     override func setUp() {
         super.setUp()
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = TestScratch.defaults(suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 
@@ -63,6 +63,17 @@ final class MCPResponseFormattingTests: XCTestCase {
 
         let level = MCPResponseFormatting.resolveActiveSecurityLevel(gatewayMAC: "aa:bb:cc:dd:ee:ff", defaults: defaults)
         XCTAssertEqual(level, .lockdown)
+    }
+
+    func testResolveActiveSecurityLevel_afterAnIsolationTheStricterOneIsUsed() {
+        let home = TrustedNetwork(macAddress: "aa:bb:cc:dd:ee:ff", name: "自宅", securityLevel: .open)
+        defaults.set(try! JSONEncoder().encode([home]), forKey: "RoamSwitch.trustedNetworks")
+        defaults.set(SecurityLevel.balanced.rawValue, forKey: "RoamSwitch.manualOverrideLevel")
+        func level(_ mac: String?) -> SecurityLevel { MCPResponseFormatting.resolveActiveSecurityLevel(gatewayMAC: mac, defaults: defaults) }
+        XCTAssertEqual(level(nil), .balanced)
+        defaults.set(true, forKey: MCPResponseFormatting.manualOverrideIsFloorKey)
+        XCTAssertEqual(level(nil), .lockdown, "外出先のレベルのほうが厳しい")
+        XCTAssertEqual(level(home.macAddress), .balanced, "手の指定より緩くしない")
     }
 
     func testResolveActiveSecurityLevel_matchIsCaseInsensitive() {
@@ -508,6 +519,12 @@ final class MCPResponseFormattingTests: XCTestCase {
         XCTAssertEqual(unmeasured.results[0].reason, "tool_failed")
         XCTAssertEqual(unmeasured.caveats, [MCPResponseFormatting.exposedPortsVisibilityCaveat, MCPResponseFormatting.exposedPortsUnmeasuredCaveat])
         XCTAssertEqual(verify([verifyItem("exposed_ports")]).caveats, [MCPResponseFormatting.exposedPortsVisibilityCaveat])
+        // 一覧は読めて、ファイアウォールの許可リストだけが読めなかったときは、lsof の失敗とは書かない。
+        let unsure = verifyItem("exposed_ports", passed: false, reason: "tool_failed")
+        XCTAssertEqual(verify([unsure]).results[0].verdict, .inconclusive)
+        XCTAssertEqual(verify([unsure]).caveats, [MCPResponseFormatting.exposedPortsVisibilityCaveat])
+        let report = MCPResponseFormatting.makeSecurityReportPayload(report: verifyReport([unsure]), wifiInterfacePresent: false, wifiSSIDResolved: true)
+        XCTAssertFalse(report.caveats.contains(MCPResponseFormatting.exposedPortsUnmeasuredCaveat))
     }
 
     func testMakeSecurityReportPayload_caveatsForSettingOnlyAndPortItems() {

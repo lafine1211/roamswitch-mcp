@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -10,8 +10,7 @@ import Foundation
 /// carries out itself. In the user's Application Support folder, owned by the user.
 enum AppActionJournal {
     static let path: String = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("RoamSwitch/action_journal.jsonl").path
+        return StorePaths.roamSwitch.appendingPathComponent("action_journal.jsonl").path
     }()
 
     static let shared = ActionJournal(path: path, expectedOwner: getuid())

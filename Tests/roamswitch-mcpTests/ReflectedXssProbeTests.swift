@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 import Network
@@ -90,7 +90,7 @@ final class ReflectedXssProbeTests: XCTestCase {
 
     /// A tiny dev server: `handler(pathAndQuery) -> (contentType, body)`, answering every connection.
     private func serve(_ handler: @escaping (String) -> (String, String)) -> Int {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var boundPort = 0
         listener.stateUpdateHandler = { state in
@@ -162,7 +162,7 @@ final class ReflectedXssProbeTests: XCTestCase {
     }
 
     func testAClosedPortIsInconclusive() {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var port = 0
         listener.stateUpdateHandler = { if case .ready = $0 { port = Int(listener.port?.rawValue ?? 0); ready.signal() } }

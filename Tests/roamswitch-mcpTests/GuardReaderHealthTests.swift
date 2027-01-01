@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -152,8 +152,8 @@ final class GuardReaderHealthTests: XCTestCase {
     }
 
     func testAppRecordsRoundTripThroughPreferences() {
-        let suite = "com.tetsuharu.RoamSwitch.tests.reader-health"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.reader-health")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         var h = GuardReaderHealth(); h.markEnded(now: 9)
@@ -223,8 +223,8 @@ final class GuardReaderHealthTests: XCTestCase {
     }
 
     func testEveryReaderBackedGuardExistsInTheGuardStatusVocabulary() {
-        let suite = "com.tetsuharu.RoamSwitch.tests.reader-health-vocab"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.reader-health-vocab")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = Set(MCPResponseFormatting.makeGuardStatusPayload(gatewayMAC: nil, defaults: defaults, readerHealth: [:]).guards.map(\.key))
@@ -292,6 +292,28 @@ final class GuardReaderHealthTests: XCTestCase {
         XCTAssertEqual(GuardReaderHealthStore.guardLiveState(guardKey: key, enabledInSettings: true, records: ["webMailDownloadFSEvents": failed, "staticSignatureScan": clean], now: now), "off")
     }
 
+    /// 切って入れ直すと、名前のない件数は数え直す。名前のあるもの、動いたままのもの、アプリの起動し直しでは消さない。
+    func testSwitchingAGuardOffAndOnForgetsACountWithoutNames() {
+        var h = GuardReaderHealth()
+        h.markStarted(now: 1)
+        h.setScanResult(filesUnreadable: 2, foldersUnreadable: 1, filesTruncated: 0, now: 2)
+        h.markStarted(now: 3)
+        XCTAssertEqual(h.filesUnreadable, 2, "still running")
+        h.markUnreadable(reason: "watch_failed", now: 4)
+        h.markStarted(now: 5)
+        XCTAssertEqual(h.filesUnreadable, 2)
+        h.markStopped(now: 6)
+        h.markStarted(now: 7)
+        XCTAssertEqual(h.filesUnreadable, 0)
+        XCTAssertEqual(h.foldersUnreadable, 0)
+        let item = GuardSkippedItem(path: "/Users/me/x", reason: GuardSkip.permissionDenied)
+        h.setFilesUnreadable(1, samples: [item], now: 8)
+        h.markStopped(now: 9)
+        h.markStarted(now: 10)
+        XCTAssertEqual(h.filesUnreadable, 1)
+        XCTAssertEqual(h.skippedSamples, [item])
+    }
+
     func testFilesUnreadableIsTheLastScansCountWithTheTimeSomethingWasLastSkipped() {
         var h = GuardReaderHealth()
         XCTAssertNil(h.filesUnreadable)
@@ -345,8 +367,8 @@ final class GuardReaderHealthTests: XCTestCase {
 
     func testGuardStatusListsTheWebRulesFolderScanWithItsCounts() throws {
         var h = healthy(); h.setScanResult(filesUnreadable: 2, foldersUnreadable: 1, filesTruncated: 3, now: 999_000)
-        let suite = "com.tetsuharu.RoamSwitch.tests.reader-health-webscan"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.reader-health-webscan")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "RoamSwitch.IsProCache")
@@ -367,8 +389,8 @@ final class GuardReaderHealthTests: XCTestCase {
 
     func testGuardStatusShowsTheUnreadableFileCount() throws {
         var h = healthy(); h.enableFileCounter(); h.setFilesUnreadable(4, now: 999_000)
-        let suite = "com.tetsuharu.RoamSwitch.tests.reader-health-files"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.reader-health-files")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: MCPResponseFormatting.ransomwareCanaryGuardKey)
@@ -386,8 +408,8 @@ final class GuardReaderHealthTests: XCTestCase {
     // MARK: get_guard_status and get_detection_coverage
 
     private func guardStatus(_ records: [String: GuardReaderHealth], enabled: [String: Bool]) -> MCPGuardStatusPayload {
-        let suite = "com.tetsuharu.RoamSwitch.tests.reader-health-status"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.reader-health-status")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(enabled["sshGuard"] ?? false, forKey: MCPResponseFormatting.sshGuardKey)
@@ -462,5 +484,35 @@ final class GuardReaderHealthTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.data(forKey: GuardReaderHealthStore.appDefaultsKey), before)
         XCTAssertEqual(GuardReaderHealthStore.readApp(defaults: GuardReaderHealthStore.processDefaults)[source]?.restarts, 1,
                        "the record is kept, in the domain of the test run")
+    }
+
+    // MARK: 見張る対象がない
+
+    /// 見張るフォルダーが登録されていない間は、アプリを開き直しても、途切れや再起動として数えない。
+    func testNothingToWatchCountsNoGapAndNoRestart() {
+        var h = GuardReaderHealth()
+        for t in 1...5 {
+            h.markUnreadable(reason: GuardReaderHealth.nothingToWatch, now: Double(t * 100))
+            h.markLostWhileProcessWasDown(now: Double(t * 100 + 50))
+        }
+        XCTAssertEqual(h.gaps, 0)
+        XCTAssertEqual(h.restarts, 0)
+        XCTAssertNil(h.lastGapAt)
+        XCTAssertNil(h.lastRestartAt)
+        XCTAssertTrue(h.unreadable, "the state itself is still shown")
+        // 登録したあとは、これまでどおり数える。
+        h.markStarted(now: 1000)
+        h.markLostWhileProcessWasDown(now: 1100)
+        XCTAssertEqual(h.gaps, 1)
+    }
+
+    /// 以前の版が数えた分は、次に開いたときに消える。
+    func testCountsKeptByAnEarlierVersionAreCleared() {
+        var h = GuardReaderHealth()
+        h.markStarted(now: 1); h.markEnded(now: 2); h.markRestarting(now: 3)
+        XCTAssertGreaterThan(h.gaps, 0)
+        h.markUnreadable(reason: GuardReaderHealth.nothingToWatch, now: 4)
+        XCTAssertEqual(h.gaps, 0)
+        XCTAssertEqual(h.restarts, 0)
     }
 }

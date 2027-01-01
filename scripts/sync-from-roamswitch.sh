@@ -54,7 +54,7 @@ CORE=(ProcessWait AppLanguage TrustedNetwork GatewayFingerprint TailnetRouteOver
       KevCatalog PackageCveExposure PhpEnvironment PhpEnvironmentAudit \
       MCPConfigAuditSarif PackageCveSarif AppActionJournal IncidentChain SystemTimeline MCPCompanionTools \
       DebugPortRisk SNMPExposure AgentCheck AgentCheckLog ProtectionPresetText PresetScore \
-      LogAuditFindings LogAuditKind SecureDNSReach LinkRedirectTrace FwdEgressGuard EventForwardFormat)
+      LogAuditFindings LogAuditKind SecureDNSReach LinkRedirectTrace FwdEgressGuard EventForwardFormat ClamFoundLine PortReach)
 
 # Sources that live in the app's Shared/ folder (also compiled into the helper).
 SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree ExecReadAPI \
@@ -63,7 +63,8 @@ SHARED=(RansomwareSnapshotLogic ExecEventModel ExecLogStore ExecProcessTree Exec
         AtomicFile ProtectedSettingsFile ProgramIdentity ActionJournal AppendLine CriticalPathFimTargets LinkGuardHosts FwdEgressClassifier ExecAgentExfil \
         ESExtensionStatus ESGuardRouteState PacketPreroll \
         ChildProcessTree ESDropAccounting FileActorModel LinkEventsMirror TimedProcess \
-        SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist BeaconPeriodicity OutboundScanTracker)
+        SensorStateMirror GuardInputLoss ContainerVersionCheck UpstreamAdvisory UpstreamAdvisoryEmbedded UpstreamAdvisoryEmbeddedPostgresql ContainerLayers DpkgVersion ApkVersion RansomwareProgramAllowlist BeaconPeriodicity OutboundScanTracker \
+        ConfigText InterfaceKind LinearPattern MovedRecord OutsideJSON PFDynamicAnchors ProcessTableRead PublicLogText RegularFileOpen SettingsWrite StorePaths VPNPathsRead)
 
 # App test files that only exercise types present in this repo. Their
 # `@testable import RoamSwitch` is rewritten to this package's module name.
@@ -78,7 +79,7 @@ TESTS=(LinkSafetyAuditorTests CryptoSecretDetectionTests MCPKnowledgeBaseTests M
        ProbeCatalogTests MCPToolAnnotationsTests \
        FrontendBundleScanTests ForensicChainTests TrustAnchorCheckTests ReflectedXssProbeTests \
        OverlayExposureTestSupport IncidentChainTests SystemTimelineTests PackageCveSarifTests AtomicFileTests \
-       DebugPortRiskTests AgentCheckTests SourceTree)
+       DebugPortRiskTests AgentCheckTests SourceTree TestScratch LoopbackListener)
 
 # Sources that only the app's `RoamSwitchMCPServer/` folder compiles into the MCP server target (not into the app):
 # `main.swift` (the stdin->stdout pump) and the `agent-check` subcommand that `main.swift` calls first.

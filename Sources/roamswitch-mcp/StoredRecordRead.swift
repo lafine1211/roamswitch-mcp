@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -14,6 +14,11 @@ public enum StoredRecordFailure: String, Codable, Equatable {
     case permissionDenied = "permission_denied"
     /// Reading failed for another reason.
     case readFailed = "read_failed"
+    /// 持ち主が root でない。
+    case wrongOwner = "wrong_owner"
+    /// ほかのアカウントが書き換えられる権限になっている。
+    case writableByOthers = "writable_by_others"
+    case tooLarge = "too_large"
 }
 
 /// A stored record as read now. `missing` is a record never saved (an empty, readable list); `unreadable` is one that
@@ -66,10 +71,10 @@ enum StoredRecordFile {
         case .loaded(let v): return v
         case .unreadable(let failure):
             guard let copy = keepCopy(path: path, now: now) else {
-                NSLog("RoamSwitch: %@ could not be read (%@) nor copied aside; not saving over it", path, failure.rawValue)
+                PublicLogText.log(String(format: "RoamSwitch: %@ could not be read (%@) nor copied aside; not saving over it", path, failure.rawValue))
                 return nil
             }
-            NSLog("RoamSwitch: %@ could not be read (%@); kept as %@", path, failure.rawValue, copy)
+            PublicLogText.log(String(format: "RoamSwitch: %@ could not be read (%@); kept as %@", path, failure.rawValue, copy))
             return empty
         }
     }
@@ -82,10 +87,10 @@ enum StoredRecordFile {
     static func mayReplace<T: Decodable>(_ type: T.Type, path: String, now: Date = Date()) -> Bool {
         guard case .unreadable(let failure) = read(type, path: path) else { return true }
         guard let copy = keepCopy(path: path, now: now) else {
-            NSLog("RoamSwitch: %@ could not be read (%@) nor copied aside; not replacing it", path, failure.rawValue)
+            PublicLogText.log(String(format: "RoamSwitch: %@ could not be read (%@) nor copied aside; not replacing it", path, failure.rawValue))
             return false
         }
-        NSLog("RoamSwitch: %@ could not be read (%@); kept as %@", path, failure.rawValue, copy)
+        PublicLogText.log(String(format: "RoamSwitch: %@ could not be read (%@); kept as %@", path, failure.rawValue, copy))
         return true
     }
 
@@ -134,6 +139,17 @@ enum StoredRecordFile {
         }
         for (_, p) in copies().dropFirst(keep) { try? fm.removeItem(atPath: p) }
         return copyPath
+    }
+
+    /// 使えないファイルの写しを残す。ふつうのファイルでないもの、大きすぎるものは、中を読まずに名前を変える。
+    static func setAside(_ path: String, maxBytes: Int, now: Date = Date()) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return errno == ENOENT }
+        if (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= maxBytes { return keepCopy(path: path, now: now) != nil }
+        let prefix = (path as NSString).lastPathComponent + corruptInfix
+        guard rename(path, (path as NSString).deletingLastPathComponent + "/" + prefix + String(Int(now.timeIntervalSince1970))) == 0 else { return false }
+        pruneCopies(dir: (path as NSString).deletingLastPathComponent, prefix: prefix)
+        return true
     }
 
     /// How many copies of a bad record are kept, per record (the same as the Linux edition's `json_state`).
@@ -195,7 +211,7 @@ enum StoredRecordDefaults {
         if copyKeys(of: key, defaults: defaults).contains(where: { (defaults.object(forKey: $0) as? NSObject)?.isEqual(raw) == true }) { return }
         let backup = nextCopyKey(of: key, defaults: defaults, now: now)
         defaults.set(raw, forKey: backup)
-        NSLog("RoamSwitch: the stored record %@ could not be read; kept as %@", key, backup)
+        PublicLogText.log(String(format: "RoamSwitch: the stored record %@ could not be read; kept as %@", key, backup))
         pruneCopies(of: key, defaults: defaults)
     }
 

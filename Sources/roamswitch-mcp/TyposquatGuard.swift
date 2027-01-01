@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -67,8 +67,7 @@ enum TyposquatGuard {
     /// (desktop client only). Preferred over the bundled baseline when
     /// present and its `mapVersion` is newer.
     static let updatedListURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+        let base = StorePaths.roamSwitch
         return base.appendingPathComponent("popular_npm_packages.json")
     }()
 
@@ -359,8 +358,8 @@ enum TyposquatGuard {
               let manifest = SafeScanFS.classify(base + "/package.json", root: root ?? base), manifest.kind == .regularFile,
               // 周期・起動時の走査では、印が前回と同じ package.json は、読み直さず前回の名前の一覧を使う。
               let names = declaredNamesCache.value(forPath: manifest.path, compute: { () -> Set<String>? in
-                  guard let data = SafeScanFS.readRegularFile(atPath: manifest.path),
-                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                  guard let data = SafeScanFS.readRegularFile(atPath: manifest.path, countOversize: true),
+                        let obj = SafeScanFS.dependencyJSON(data, path: manifest.path) else { return nil }
                   var names: Set<String> = []
                   for field in ["dependencies", "devDependencies", "optionalDependencies"] {
                       if let deps = obj[field] as? [String: Any] { names.formUnion(deps.keys) }
@@ -378,13 +377,22 @@ enum TyposquatGuard {
     /// Whether `name` is installed (in `node_modules` of the project or of a folder above it, up to `root`) and has code
     /// that runs when it is installed: a `preinstall` / `install` / `postinstall` script, or a `binding.gyp` (npm then
     /// runs `node-gyp rebuild`). False when it is not installed: a name that is only declared has not run anything yet.
+    /// 置いてある package.json を読めないときは、コードの有無が分からないので「ない」とはせず、true を返す。
     static func dependencyHasInstallCode(project: String, root: String, name: String) -> Bool {
         guard isValidPackageName(name) else { return false }
         var dir = project
         while dir == root || dir.hasPrefix(root + "/") {
             let package = dir + "/node_modules/" + name
-            if let manifest = SafeScanFS.readFile(package + "/package.json", root: root) {
-                if let obj = try? JSONSerialization.jsonObject(with: manifest.data) as? [String: Any],
+            if let entry = SafeScanFS.classify(package + "/package.json", root: root), entry.kind == .regularFile {
+                let (parsed, unreadable) = SafeScanFS.collectingUnreadable { () -> [String: Any]? in
+                    guard let manifest = SafeScanFS.readFile(package + "/package.json", root: root, countOversize: true) else {
+                        SafeScanFS.noteUnreadable(entry.path)
+                        return nil
+                    }
+                    return SafeScanFS.dependencyJSON(manifest.data, path: manifest.path)
+                }
+                if !unreadable.isEmpty { return true }
+                if let obj = parsed,
                    let scripts = obj["scripts"] as? [String: Any],
                    ["preinstall", "install", "postinstall"].contains(where: { (scripts[$0] as? String).map { !$0.isEmpty } ?? false }) {
                     return true

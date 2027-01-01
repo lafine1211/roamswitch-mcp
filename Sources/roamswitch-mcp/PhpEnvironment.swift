@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -24,7 +24,7 @@ struct PhpFS {
     func real(_ path: String) -> String { root + path }
 
     func read(_ path: String, maxBytes: Int = 1_048_576) -> String? {
-        guard let h = FileHandle(forReadingAtPath: real(path)) else { return nil }
+        guard let h = RegularFile.openForReading(atPath: real(path)) else { return nil }
         defer { try? h.close() }
         guard let data = try? h.read(upToCount: maxBytes) else { return nil }
         return String(decoding: data, as: UTF8.self)

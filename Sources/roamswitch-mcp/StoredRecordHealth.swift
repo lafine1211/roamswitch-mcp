@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -70,7 +70,7 @@ enum StoredRecord: String, CaseIterable {
         String(format: loc(Self.messageKey), title)
     }
 
-    static let messageKey = "%@を確認できません。保存されていた記録が壊れているか、読み込めませんでした。前の記録は消さずに別の名前で残します。"
+    static let messageKey = "%@を確認できません。保存されていた記録が壊れているか、読み込めませんでした。前の記録は消さずに別の名前で残し、新しい記録は続けて残します。RoamSwitchを開き直しても出るときは、サポートにお問い合わせください。"
 }
 
 enum StoredRecordHealth {

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -549,8 +549,7 @@ enum PackageCveScanLanguages {
     }
 
     static func updatedCVEMapURL(fileKey: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+        let base = StorePaths.roamSwitch
         return base.appendingPathComponent("package_cve_map_\(fileKey).json")
     }
 
@@ -633,7 +632,7 @@ enum PackageCveScanLanguages {
 
     private static func jsonObject(_ text: String) -> [String: Any]? {
         guard let data = text.data(using: .utf8) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (try? OutsideJSON.object(with: data)) as? [String: Any]
     }
 
     static func parsePackageLockJSON(_ text: String) -> [WatchedDependency] {
@@ -661,14 +660,16 @@ enum PackageCveScanLanguages {
         return out
     }
 
-    private static func collectNpmV1Deps(_ deps: [String: Any], _ out: inout [WatchedDependency]) {
+    private static func collectNpmV1Deps(_ deps: [String: Any], _ out: inout [WatchedDependency], depth: Int = 0) {
+        // 解析できる段数より先には届かない。
+        guard depth < OutsideJSON.maxDepth / 2 else { return }
         for (name, entryAny) in deps {
             guard let entry = entryAny as? [String: Any] else { continue }
             if let version = entry["version"] as? String {
                 out.append(WatchedDependency(ecosystem: "npm", name: name, version: version))
             }
             if let nested = entry["dependencies"] as? [String: Any] {
-                collectNpmV1Deps(nested, &out)
+                collectNpmV1Deps(nested, &out, depth: depth + 1)
             }
         }
     }
@@ -812,38 +813,71 @@ enum PackageCveScanLanguages {
         return out
     }
 
-    private static let pomDependencyRegex = try! NSRegularExpression(
-        pattern: "<dependency>(?<body>.*?)</dependency>",
-        options: [.dotMatchesLineSeparators]
-    )
-    private static func pomFieldRegex(_ tag: String) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: "<\(tag)>\\s*([^<]+?)\\s*</\(tag)>")
+    private static let pomDependencyOpen = Array("<dependency>".utf8)
+    private static let pomDependencyClose = Array("</dependency>".utf8)
+    private static let pomFieldTags: [(open: [UInt8], close: [UInt8])] = ["groupId", "artifactId", "version"].map {
+        (Array("<\($0)>".utf8), Array("</\($0)>".utf8))
     }
 
-    /// Extracts `<dependency>` blocks from a `pom.xml` via regex rather than
-    /// a full XML parser, and skips any whose `<version>` is a `${...}`
-    /// property placeholder — resolving those needs full Maven POM
-    /// inheritance, out of scope here; only directly-literal versions are
-    /// reported.
+    /// 値の前後から落とす空白(Unicode の White_Space)。
+    private static func isPomSpace(_ s: Unicode.Scalar) -> Bool { s.properties.isWhitespace }
+
+    /// `pom.xml` の `<dependency>` を、前から 1 回だけ読んで取り出す。XML の解析はしない(属性つきのタグは読まず、コメントや CDATA も区別しない)。
+    /// `<version>` が `${...}` のものは飛ばす(親 POM の継承が要る)。
     static func parsePomXml(_ text: String) -> [WatchedDependency] {
-        let groupRe = pomFieldRegex("groupId")
-        let artifactRe = pomFieldRegex("artifactId")
-        let versionRe = pomFieldRegex("version")
-        let ns = text as NSString
+        let b = Array(text.utf8)
+        let n = b.count
+
+        func has(_ lit: [UInt8], at i: Int, end: Int) -> Bool {
+            guard i + lit.count <= end else { return false }
+            for k in 0..<lit.count where b[i + k] != lit[k] { return false }
+            return true
+        }
+        func find(_ lit: [UInt8], from: Int) -> Int? {
+            var i = from
+            while i + lit.count <= n {
+                if b[i] == lit[0], has(lit, at: i, end: n) { return i }
+                i += 1
+            }
+            return nil
+        }
+        // 値の前後の空白を落とす。空白だけのときは、最後の 1 文字を値にする。
+        func value(_ r: Range<Int>) -> String {
+            let scalars = String(decoding: b[r], as: UTF8.self).unicodeScalars
+            guard let first = scalars.firstIndex(where: { !isPomSpace($0) }),
+                  let last = scalars.lastIndex(where: { !isPomSpace($0) }) else { return String(scalars.suffix(1)) }
+            return String(scalars[first...last])
+        }
+
         var out: [WatchedDependency] = []
-        pomDependencyRegex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
-            guard let match, let bodyRange = Range(match.range(withName: "body"), in: text) else { return }
-            let body = String(text[bodyRange])
-            let bodyNS = body as NSString
-            let bodyRangeAll = NSRange(location: 0, length: bodyNS.length)
-            guard let gm = groupRe.firstMatch(in: body, range: bodyRangeAll),
-                  let am = artifactRe.firstMatch(in: body, range: bodyRangeAll),
-                  let vm = versionRe.firstMatch(in: body, range: bodyRangeAll) else { return }
-            let group = bodyNS.substring(with: gm.range(at: 1))
-            let artifact = bodyNS.substring(with: am.range(at: 1))
-            let version = bodyNS.substring(with: vm.range(at: 1))
-            if version.contains("${") { return }
-            out.append(WatchedDependency(ecosystem: "Maven", name: "\(group):\(artifact)", version: version))
+        var pos = 0
+        while let open = find(pomDependencyOpen, from: pos) {
+            let start = open + pomDependencyOpen.count
+            // 閉じがなければ、この後ろのどの <dependency> にも閉じはない。
+            guard let end = find(pomDependencyClose, from: start) else { break }
+            var found: [Range<Int>?] = [nil, nil, nil]
+            var i = start
+            while i < end {
+                if b[i] == UInt8(ascii: "<") {
+                    for t in 0..<pomFieldTags.count where found[t] == nil && has(pomFieldTags[t].open, at: i, end: end) {
+                        let from = i + pomFieldTags[t].open.count
+                        var j = from
+                        while j < end, b[j] != UInt8(ascii: "<") { j += 1 }
+                        if j > from, has(pomFieldTags[t].close, at: j, end: end) { found[t] = from..<j }
+                        i = j - 1   // [from, j) に '<' はない
+                        break
+                    }
+                }
+                i += 1
+            }
+            if let g = found[0], let a = found[1], let v = found[2] {
+                let version = value(v)
+                // `NSString` の `contains` で調べる。Swift の `String` の `contains` は、`{` の後ろの文字で当たり方が変わる。
+                if !(version as NSString).contains("${") {
+                    out.append(WatchedDependency(ecosystem: "Maven", name: "\(value(g)):\(value(a))", version: version))
+                }
+            }
+            pos = end + pomDependencyClose.count
         }
         return out
     }
@@ -867,6 +901,8 @@ enum PackageCveScanLanguages {
     static let parsedLockfileCache = FileResultCache<[WatchedDependency]>(persistable: { deps in
         !deps.contains { $0.name.contains("://") || $0.version.contains("://") }
     })
+
+    private static let jsonLockfileNames: Set<String> = ["package-lock.json", "Pipfile.lock", "composer.lock"]
 
     /// The file names `scanWatchedFolder` reads (what a watch for changed dependencies listens for).
     static var lockfileNames: Set<String> { Set(lockfileParsers.keys) }
@@ -896,9 +932,18 @@ enum PackageCveScanLanguages {
             if let parser = lockfileParsers[entry.name],
                // 周期・起動時の走査では、印(inode、大きさ、更新・変更時刻)が前回と同じ lockfile は、読み直さず前回の解析の結果を使う。
                let parsed = parsedLockfileCache.value(forPath: entry.path, compute: { () -> [WatchedDependency]? in
-                   guard let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes),
-                         let text = String(data: data, encoding: .utf8) else { return nil }
-                   return parser(text)
+                   guard let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes, countOversize: true) else { return nil }
+                   // UTF-8 でないバイトが混じっていても、読めた行は調べる。
+                   let text = String(decoding: data, as: UTF8.self)
+                   // 段数の上限を超えた lockfile と書き方が壊れた lockfile は、空の結果を覚えに残さず、読めなかったものに数える。
+                   let isJSON = jsonLockfileNames.contains(entry.name)
+                   if isJSON, OutsideJSON.exceedsLimit(Data(text.utf8)) {
+                       SafeScanFS.noteUnreadable(entry.path, .shape)
+                       return nil
+                   }
+                   let found = parser(text)
+                   if isJSON, found.isEmpty, SafeScanFS.noteBrokenLockfile(text, path: entry.path) { return nil }
+                   return found
                }) {
                 out.append(contentsOf: parsed.map {
                     WatchedDependency(ecosystem: $0.ecosystem, name: $0.name, version: $0.version, lockfile: entry.path)
@@ -955,6 +1000,9 @@ enum PackageCveScanLanguages {
         var dependencies: [String: Int] = [:]
         /// Ecosystems that have dependencies in the folders but no CVE map on this Mac: those were not checked.
         var noData: [String] = []
+        /// あるのに読めなかったフォルダーとファイル。その中は調べていない。
+        var unread = SafeScanFS.Unread()
+        var unreadable: Int { unread.count }
     }
 
     /// Scans every watched folder for known lockfiles, then checks each
@@ -969,11 +1017,11 @@ enum PackageCveScanLanguages {
     static func runScanDetailed(watchedFolders: [String], maps suppliedMaps: [String: CveMap]? = nil) -> ScanOutcome {
         let maps = suppliedMaps ?? loadAllCVEMaps()
 
-        var deps: [WatchedDependency] = []
-        for folder in watchedFolders {
-            deps.append(contentsOf: scanWatchedFolder(URL(fileURLWithPath: folder), maxDepth: 6))
+        let (deps, unread) = SafeScanFS.detailingUnreadable(roots: watchedFolders) {
+            watchedFolders.flatMap { scanWatchedFolder(URL(fileURLWithPath: $0), maxDepth: 6) }
         }
         var outcome = ScanOutcome()
+        outcome.unread = unread
         for dep in deps { outcome.dependencies[dep.ecosystem, default: 0] += 1 }
         outcome.noData = outcome.dependencies.keys.filter { maps[$0]?.entries.isEmpty ?? true }.sorted()
 

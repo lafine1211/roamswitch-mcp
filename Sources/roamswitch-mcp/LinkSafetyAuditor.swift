@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -44,6 +44,8 @@ public enum LinkRiskFactorKind: String, Codable, Equatable {
     case threatFeed
     /// 公開のURLが、リダイレクトで、この端末や社内のアドレス(ループバック、プライベート、メタデータ)を指している。
     case redirectToInternal
+    /// 転送先が、Web ページではなく、アプリなどを開くアドレス(`itms-apps://` など)。
+    case redirectToApp
     /// リダイレクトを追跡できなかった(接続できない、プロキシが必須の環境、名前が引けない)。安全とは言えない。
     case redirectNotTraced
     /// 使い捨てメールアドレス（Disposable Email）のドメイン。
@@ -90,6 +92,13 @@ public struct LinkAuditReport: Equatable {
     /// Why the redirect trace stopped at an address it refuses to connect to (an internal address, or a host that
     /// can be read two ways). Nil when it did not. The chain then ends with a `blocked:...` marker.
     public var redirectBlockedReason: String? = nil
+    /// 入力に http:// か https:// が書いてあったか。書いていなければ https として調べるが、HTTPS だと確かめたわけではない。
+    public var schemeGiven = true
+    /// サイトの名前が DNS の上限より長く、読み取れなかった。
+    public var isNameTooLong = false
+
+    /// リンクとして読み取れなかった。
+    public var isUnreadable: Bool { riskFactors.contains { $0.kind == .invalidURL } }
 }
 
 /// Enforcement decision for the passive link guard — mirrors
@@ -136,7 +145,7 @@ public enum LinkGuardMode: String, CaseIterable, Codable {
 public extension LinkAuditReport {
     /// True when the diagnosed input was an email address (`mailto:local@domain`).
     var isEmailAddress: Bool {
-        finalURLString.lowercased().hasPrefix("mailto:")
+        LinkSafetyAuditor.startsWithMailto(finalURLString)
     }
 
     /// True when static checks found no issues, but redirect tracing could not connect,
@@ -181,7 +190,14 @@ public final class LinkSafetyAuditor {
     /// `LinkFilterEngine.matches` walks them.
     static func threatFeedCandidates(_ host: String) -> Set<String> {
         var h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        while h.hasSuffix(".") { h.removeLast() }
+        while h.unicodeScalars.last == "." { h.unicodeScalars.removeLast() }
+        // 脅威の一覧の名前はこれより長くならない。長い名前は末尾の側だけを候補にする(時間が長さの 2 乗にならないように)。
+        let limit = maxDNSNameLength
+        if h.utf8.count > limit {
+            guard let dot = h.utf8.suffix(limit + 1).firstIndex(of: UInt8(ascii: ".")) else { return [] }
+            return threatFeedCandidates(String(decoding: h.utf8[h.utf8.index(after: dot)...], as: UTF8.self))
+                .filter { $0.contains(".") }
+        }
         guard !h.isEmpty else { return [] }
         var out: Set<String> = [h]
         var rest = h[...]
@@ -249,9 +265,7 @@ public final class LinkSafetyAuditor {
     /// inside the app, then the copy the helper publishes for the filter extension.
     static func threatFeedPaths() -> [String] {
         var paths: [String] = []
-        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            paths.append(support.appendingPathComponent("RoamSwitch/threatfeed/feed.txt").path)
-        }
+        paths.append(StorePaths.roamSwitch.appendingPathComponent("threatfeed/feed.txt").path)
         if let bundled = Bundle.main.path(forResource: "feed", ofType: "txt") { paths.append(bundled) }
         paths.append("/Applications/RoamSwitch.app/Contents/Resources/feed.txt")
         paths.append("/Library/Application Support/RoamSwitch/linkfilter/feed.txt")
@@ -331,32 +345,66 @@ public final class LinkSafetyAuditor {
         return s
     }
 
+    /// 見た目の 1 文字が、この ASCII の文字か。
+    static func isCharacter(_ character: Character, _ ascii: Unicode.Scalar) -> Bool {
+        let scalars = character.unicodeScalars
+        return scalars.first == ascii && scalars.index(after: scalars.startIndex) == scalars.endIndex
+    }
+
+    /// ASCII の 1 文字ならそのスカラー(`Character` の比較は使わない)。
+    private static func asciiScalar(_ character: Character) -> Unicode.Scalar? {
+        let scalars = character.unicodeScalars
+        guard let first = scalars.first, first.isASCII, scalars.index(after: scalars.startIndex) == scalars.endIndex else { return nil }
+        return first
+    }
+
+    /// 大文字小文字を区別せず `mailto:` で始まるか。
+    static func startsWithMailto(_ text: String) -> Bool {
+        let head = text.prefix(7)
+        return head.count == 7 && zip(head, "mailto:".unicodeScalars).allSatisfy { character, expected in
+            asciiScalar(character).map { Character($0).lowercased() == String(expected) } ?? false
+        }
+    }
+
+    /// `^[A-Za-z][A-Za-z0-9+.-]*://`。時間が長さに比例するように、前から読む。
+    static func startsWithScheme(_ text: String) -> Bool {
+        var rest = text[...]
+        guard let first = rest.first.flatMap(asciiScalar), Character(first).isLetter else { return false }
+        while let c = rest.first.flatMap(asciiScalar), Character(c).isLetter || Character(c).isNumber || c == "+" || c == "." || c == "-" {
+            rest = rest.dropFirst()
+        }
+        return rest.prefix(3).elementsEqual("://")
+    }
+
     static func parseEmailAddress(_ input: String) -> (local: String, domain: String)? {
+        // 時間が長さに比例するように、文字の比較は `isCharacter` で行う。
+        // `/` が 1 文字でもあれば除くので、`://` は別に調べない。
         var s = Self.refang(input)
-        if s.lowercased().hasPrefix("mailto:") {
+        if startsWithMailto(s) {
             s = String(s.dropFirst(7))
-            if let q = s.firstIndex(of: "?") {
+            if let q = s.firstIndex(where: { isCharacter($0, "?") }) {
                 s = String(s[..<q])
             }
-        } else if s.contains("://") || s.contains("/") {
+        } else if s.contains(where: { isCharacter($0, "/") }) {
             return nil
         }
-        let parts = s.split(separator: "@", omittingEmptySubsequences: false)
+        let parts = s.split(omittingEmptySubsequences: false, whereSeparator: { isCharacter($0, "@") })
         guard parts.count == 2 else { return nil }
         let local = String(parts[0])
         let domain = String(parts[1]).lowercased()
         guard !local.isEmpty, !domain.isEmpty,
               !local.contains(where: \.isWhitespace),
               !domain.contains(where: \.isWhitespace),
-              domain.contains("."),
-              !domain.contains(":") else {
+              domain.contains(where: { isCharacter($0, ".") }),
+              !domain.contains(where: { isCharacter($0, ":") }) else {
             return nil
         }
         return (local, domain)
     }
 
     static func isSuspiciousEmailLocalPart(_ local: String) -> Bool {
-        let chars = Array(local)
+        // ASCII でない文字は、数字でも英字でもない 1 文字として数える。
+        let chars = local.map { asciiScalar($0).map(Character.init) ?? "\u{FFFD}" }
         var idx = chars.count
         while idx > 0, chars[idx - 1].isASCII && chars[idx - 1].isNumber {
             idx -= 1
@@ -386,26 +434,38 @@ public final class LinkSafetyAuditor {
 
     public func analyzeURL(_ urlString: String) -> LinkAuditReport {
         if let email = Self.parseEmailAddress(urlString) {
+            guard !Self.exceedsDNSNameLimits(email.domain) else { return tooLongNameReport(urlString, finalURL: "mailto:\(email.local)@\(email.domain)", name: email.domain) }
             return analyzeEmail(original: urlString, local: email.local, domain: email.domain)
         }
         let trimmed = Self.refang(urlString)
-        let normalized = trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") ? trimmed : "https://" + trimmed
+        let schemeGiven = trimmed.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil
+        // ほかの種類(ftp:// など)や、https の打ち間違いは、先頭に https:// を足すと別の宛先として読めてしまう。
+        let otherScheme = !schemeGiven && Self.startsWithScheme(trimmed)
+        let normalized = schemeGiven ? trimmed : "https://" + trimmed
 
-        guard let url = URL(string: normalized), let host = url.host?.lowercased() else {
-            return LinkAuditReport(
-                originalURLString: urlString,
-                finalURLString: urlString,
-                redirectChain: [],
-                domain: loc("無効なURL"),
-                score: 0,
-                riskLevel: .dangerous,
-                riskFactors: [LinkRiskFactor(title: loc("不正なURL形式"), detail: loc("URLの構造が無効または解析不能です。"), isSevere: true, kind: .invalidURL)],
-                isHTTPS: false
-            )
+        // 種類まで書いてあれば、ホスト名に使えない文字があっても、ブラウザーは開くことがある。宛先は、ふつうと同じに調べる。
+        guard !otherScheme, let url = URL(string: normalized), let host = url.host?.lowercased(),
+              schemeGiven || Self.canBeHost(host), schemeGiven || !["http", "https"].contains(host) else {
+            // 長すぎる名前に ASCII でない文字があると、URL として作れない。名前だけを取り出して調べる。
+            if !otherScheme, URL(string: normalized) == nil, let name = Self.writtenHost(of: normalized),
+               schemeGiven || name.contains("."), Self.exceedsDNSNameLimits(name) {
+                return tooLongNameReport(urlString, finalURL: urlString, name: name)
+            }
+            return unreadableReport(urlString)
+        }
+        // 名前として長すぎるホストは、読み取れないリンクにする。数字の IP アドレスは名前ではない。
+        if !Self.isNumericIPv4Host(host) && Self.exceedsDNSNameLimits(host) {
+            return tooLongNameReport(urlString, finalURL: urlString, name: host)
         }
 
         var riskFactors: [LinkRiskFactor] = []
         var penaltyScore = 0
+
+        if !Self.canBeHost(host) {
+            penaltyScore = 100
+            riskFactors.append(LinkRiskFactor(title: loc("リンクとして読み取れません"),
+                                              detail: loc("サイトの名前に、使えない文字が入っています。開かずに、正しいアドレスを確かめてください。"), isSevere: true, kind: .invalidURL))
+        }
 
         // 1. Check Protocol (HTTPS vs HTTP)
         let isHTTPS = url.scheme?.lowercased() == "https"
@@ -443,12 +503,7 @@ public final class LinkSafetyAuditor {
         // not looked up: the feed lists domains, and an address would only match through its trailing octets.
         if !isIPAddress(host), threatFeedLookup(host) {
             penaltyScore += 60
-            riskFactors.append(LinkRiskFactor(
-                title: loc("脅威フィードに載っているドメイン"),
-                detail: loc("このドメイン（または親ドメイン）は、このMacにあるフィッシング・脅威フィードに載っています。開かないでください。照合はMac内のファイルを読むだけで、URLを外部へ送信することはありません。"),
-                isSevere: true,
-                kind: .threatFeed
-            ))
+            riskFactors.append(Self.threatFeedFactor)
         }
 
         // 2b. Credentials in the authority: what precedes "@" is not the destination.
@@ -465,14 +520,9 @@ public final class LinkSafetyAuditor {
         }
 
         // 3. Check for Homograph / Punycode Attacks (e.g. xn--...)
-        if host.hasPrefix("xn--") || containsNonASCII(host) {
+        if isHomographName(host) {
             penaltyScore += 50
-            riskFactors.append(LinkRiskFactor(
-                title: loc("ホモグラフ攻撃の疑い (Unicode偽装ドメイン)"),
-                detail: loc("見た目が正規ドメインに酷似したキリル文字やPunycode（xn--）が使用されている詐欺ドメインの疑いがあります。"),
-                isSevere: true,
-                kind: .homograph
-            ))
+            riskFactors.append(Self.homographFactor)
         }
 
         // 4. Check for Subdomain Spoofing (e.g. apple.com.secure-auth.xyz)
@@ -566,8 +616,157 @@ public final class LinkSafetyAuditor {
             score: calculatedScore,
             riskLevel: riskLevel,
             riskFactors: riskFactors,
-            isHTTPS: isHTTPS
+            isHTTPS: isHTTPS,
+            schemeGiven: schemeGiven
         )
+    }
+
+    private func unreadableReport(_ urlString: String) -> LinkAuditReport {
+        LinkAuditReport(
+            originalURLString: urlString,
+            finalURLString: urlString,
+            redirectChain: [],
+            domain: loc("無効なURL"),
+            score: 0,
+            riskLevel: .dangerous,
+            riskFactors: [LinkRiskFactor(title: loc("リンクとして読み取れません"), detail: loc("https:// から始まる形で入力し直してください。"), isSevere: true, kind: .invalidURL)],
+            isHTTPS: false
+        )
+    }
+
+    private static var threatFeedFactor: LinkRiskFactor {
+        LinkRiskFactor(
+            title: loc("脅威フィードに載っているドメイン"),
+            detail: loc("このドメイン（または親ドメイン）は、このMacにあるフィッシング・脅威フィードに載っています。開かないでください。照合はMac内のファイルを読むだけで、URLを外部へ送信することはありません。"),
+            isSevere: true,
+            kind: .threatFeed
+        )
+    }
+
+    private static var homographFactor: LinkRiskFactor {
+        LinkRiskFactor(
+            title: loc("ホモグラフ攻撃の疑い (Unicode偽装ドメイン)"),
+            detail: loc("見た目が正規ドメインに酷似したキリル文字やPunycode（xn--）が使用されている詐欺ドメインの疑いがあります。"),
+            isSevere: true,
+            kind: .homograph
+        )
+    }
+
+    /// `http(s)://` の後に書かれたサイトの名前。利用者名とポート番号は除く。空白を含むものは名前とみなさない。
+    private static func writtenHost(of link: String) -> String? {
+        guard let start = link.range(of: "://")?.upperBound else { return nil }
+        var name = link[start...].unicodeScalars.prefix { !"/?#\\".unicodeScalars.contains($0) }
+        if let at = name.lastIndex(of: "@") { name = name[name.index(after: at)...] }
+        if let colon = name.firstIndex(of: ":") { name = name[..<colon] }
+        guard !name.isEmpty, !name.contains(where: { $0.properties.isWhitespace }) else { return nil }
+        return String(name).lowercased()
+    }
+
+    private func isHomographName(_ name: String) -> Bool {
+        name.unicodeScalars.starts(with: "xn--".unicodeScalars) || containsNonASCII(name)
+    }
+
+    /// 名前が長すぎるリンク。解析はしないが、脅威の一覧の照合とホモグラフの判定は、ふつうのリンクと同じに行う。
+    private func tooLongNameReport(_ urlString: String, finalURL: String, name: String) -> LinkAuditReport {
+        var factors = [LinkRiskFactor(
+            title: loc("リンクとして読み取れません"),
+            detail: loc("アドレスの中のサイトの名前が長すぎて、正しく読み取れません。開いたり返信したりしないでください。心当たりがある相手からのときは、公式サイトなど別の方法で正しいアドレスを確かめてください。"),
+            isSevere: true,
+            kind: .invalidURL
+        )]
+        if !isIPAddress(name), threatFeedLookup(name) { factors.append(Self.threatFeedFactor) }
+        if isHomographName(name) { factors.append(Self.homographFactor) }
+        var report = LinkAuditReport(
+            originalURLString: urlString,
+            finalURLString: finalURL,
+            redirectChain: [],
+            domain: name,
+            score: 0,
+            riskLevel: .dangerous,
+            riskFactors: factors,
+            isHTTPS: false
+        )
+        report.isNameTooLong = true
+        return report
+    }
+
+    // MARK: - DNS の名前の長さ
+
+    static let maxDNSNameLength = 253
+    static let maxDNSLabelLength = 63
+
+    /// 名前全体か区切りの 1 つが、DNS の上限を超えるか。末尾の点と、国際化ドメイン名の変換で無視される文字は数えない。
+    /// 日本語などは `xn--` に変換した長さで数える。
+    static func exceedsDNSNameLimits(_ host: String) -> Bool {
+        // 変換で短くなるのは、結合する文字がまとまる分だけ。これより長ければ、変換せずに決まる。
+        let visible = host.unicodeScalars.lazy.filter { !$0.properties.isDefaultIgnorableCodePoint }
+            .prefix(maxDNSNameLength * 4 + 1)
+        guard visible.count <= maxDNSNameLength * 4 else { return true }
+        let kept = String(String.UnicodeScalarView(visible))
+        let ascii = kept.unicodeScalars.allSatisfy(\.isASCII)
+        let name = ascii ? kept : kept.precomposedStringWithCompatibilityMapping.lowercased()
+        var labels = name.unicodeScalars.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "\u{3002}" }
+        if labels.count > 1, labels.last?.isEmpty == true { labels.removeLast() }
+        var total = labels.count - 1
+        for label in labels {
+            let length = encodedLabelLength(Array(label))
+            if length > maxDNSLabelLength { return true }
+            total += length
+        }
+        return total > maxDNSNameLength
+    }
+
+    /// 区切り 1 つの、DNS で使う長さ。ASCII だけならそのまま、ほかは `xn--` と Punycode(RFC 3492)にした長さ。
+    static func encodedLabelLength(_ label: [Unicode.Scalar]) -> Int {
+        let basic = label.filter(\.isASCII).count
+        // 1 文字は 1 文字以上になるので、上限を超えていれば変換しない。
+        if basic == label.count || label.count > maxDNSLabelLength { return label.count }
+        var length = 4 + basic + (basic > 0 ? 1 : 0)
+        var n: UInt32 = 128, delta = 0, bias = 72, done = basic
+        while done < label.count {
+            var next = UInt32.max
+            for s in label where s.value >= n && s.value < next { next = s.value }
+            delta += Int(next - n) * (done + 1)
+            n = next
+            for s in label {
+                if s.value < n { delta += 1 }
+                guard s.value == n else { continue }
+                var q = delta, k = 36
+                while true {
+                    let t = k <= bias ? 1 : min(k - bias, 26)
+                    if q < t { break }
+                    length += 1
+                    q = (q - t) / (36 - t)
+                    k += 36
+                }
+                length += 1
+                var d = done == basic ? delta / 700 : delta / 2
+                d += d / (done + 1)
+                var base = 0
+                while d > 455 { d /= 35; base += 36 }
+                bias = base + 36 * d / (d + 38)
+                delta = 0
+                done += 1
+            }
+            delta += 1
+            n += 1
+        }
+        return length
+    }
+
+    /// ホスト名か IP アドレスとして成り立つか。国際化ドメイン名の文字はそのまま通す。
+    static func canBeHost(_ host: String) -> Bool {
+        if host.contains(where: { isCharacter($0, ":") }) {
+            let percent = host.contains(where: { isCharacter($0, "%") })
+            return host.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isASCIIHexDigit || ":.%[]".unicodeScalars.contains($0) || percent) }
+        }
+        var labels = host.split(omittingEmptySubsequences: false, whereSeparator: { isCharacter($0, ".") })
+        if labels.last?.isEmpty == true { labels.removeLast() }
+        return !labels.isEmpty && labels.allSatisfy { label in
+            !label.isEmpty && label.unicodeScalars.allSatisfy { c in
+                c.isASCII ? c.properties.isAlphabetic || ("0"..."9").contains(c) || c == "-" || c == "_" : !c.properties.isWhitespace
+            }
+        }
     }
 
     private func analyzeEmail(original: String, local: String, domain: String) -> LinkAuditReport {
@@ -576,22 +775,12 @@ public final class LinkSafetyAuditor {
 
         if !isIPAddress(domain), threatFeedLookup(domain) {
             penaltyScore += 60
-            riskFactors.append(LinkRiskFactor(
-                title: loc("脅威フィードに載っているドメイン"),
-                detail: loc("このドメイン（または親ドメイン）は、このMacにあるフィッシング・脅威フィードに載っています。開かないでください。照合はMac内のファイルを読むだけで、URLを外部へ送信することはありません。"),
-                isSevere: true,
-                kind: .threatFeed
-            ))
+            riskFactors.append(Self.threatFeedFactor)
         }
 
-        if domain.hasPrefix("xn--") || containsNonASCII(domain) {
+        if isHomographName(domain) {
             penaltyScore += 50
-            riskFactors.append(LinkRiskFactor(
-                title: loc("ホモグラフ攻撃の疑い (Unicode偽装ドメイン)"),
-                detail: loc("見た目が正規ドメインに酷似したキリル文字やPunycode（xn--）が使用されている詐欺ドメインの疑いがあります。"),
-                isSevere: true,
-                kind: .homograph
-            ))
+            riskFactors.append(Self.homographFactor)
         }
 
         if let spoofedBrand = detectSubdomainSpoofing(host: domain) {
@@ -682,7 +871,7 @@ public final class LinkSafetyAuditor {
     // MARK: - Helper Algorithms
 
     private func isIPAddress(_ host: String) -> Bool {
-        if host.contains(":") { return true } // IPv6
+        if host.contains(where: { Self.isCharacter($0, ":") }) { return true } // IPv6
         return Self.isNumericIPv4Host(host)
     }
 
@@ -691,12 +880,12 @@ public final class LinkSafetyAuditor {
     /// always ends in a letter TLD, so an all-numeric host is an IP address even when it is
     /// not written as dotted decimal (`http://2130706433/`, `http://0x7f.1/`).
     static func isNumericIPv4Host(_ host: String) -> Bool {
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let labels = host.split(omittingEmptySubsequences: false, whereSeparator: { isCharacter($0, ".") })
         guard (1...4).contains(labels.count) else { return false }
         return labels.allSatisfy { label in
             let l = label.lowercased()
-            if l.hasPrefix("0x") { return l.count > 2 && l.dropFirst(2).allSatisfy(\.isHexDigit) }
-            return !l.isEmpty && l.allSatisfy { $0.isASCII && $0.isNumber }
+            if l.hasPrefix("0x") { return l.count > 2 && l.unicodeScalars.dropFirst(2).allSatisfy(\.properties.isHexDigit) }
+            return !l.isEmpty && l.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
         }
     }
 

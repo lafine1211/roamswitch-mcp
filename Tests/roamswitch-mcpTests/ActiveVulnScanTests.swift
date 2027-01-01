@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 import Network
@@ -59,6 +59,26 @@ final class ActiveVulnScanTests: XCTestCase {
         listener.start(queue: .global())
         _ = ready.wait(timeout: .now() + 2)
         return boundPort
+    }
+
+    /// 送信元ポートがふさがっていて相手に届かなかった接続は、別のポートでつなぎ直す(2026-12-24 の全試験で、
+    /// macOS が選んだポートがふさがっていて、待ち受けているサービスを「確かめられなかった」と答えた)。
+    func testAConnectionWhoseLocalPortIsTakenIsMadeAgainFromAnotherPort() {
+        let taken = spawnStubServer(reply: Data("other".utf8))
+        let target = spawnStubServer(reply: Data("+PONG\r\n".utf8))
+        let connection = ActiveVulnScan.connectLoopback(port: target, timeout: 2, firstLocalPort: UInt16(taken))
+        XCTAssertNotNil(connection)
+        guard case .hostPort(_, let local)? = connection?.currentPath?.localEndpoint else {
+            connection?.cancel()
+            return XCTFail("no local endpoint")
+        }
+        XCTAssertNotEqual(Int(local.rawValue), taken)
+        connection?.cancel()
+    }
+
+    /// 誰も待ち受けていないポートは、つなぎ直さずに `nil`。
+    func testAClosedPortIsNotRetried() {
+        XCTAssertNil(ActiveVulnScan.connectLoopback(port: 1, timeout: 0.3))
     }
 
     // MARK: - Redis
@@ -225,7 +245,7 @@ final class ActiveVulnScanTests: XCTestCase {
                 completionHandler(nil)
             }
         }
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var boundPort: Int = 0
         listener.stateUpdateHandler = { state in
@@ -282,7 +302,7 @@ final class ActiveVulnScanTests: XCTestCase {
 
     func testSSRFIsInconclusiveNotSafeWhenTheTargetIsUnreachable() {
         // Bind and release a port so nothing is listening on it.
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var port = 0
         listener.stateUpdateHandler = { state in
@@ -314,7 +334,7 @@ final class ActiveVulnScanTests: XCTestCase {
     /// against a single stub. Persistent `newConnectionHandler`, so it serves any number
     /// of sequential connections.
     private func spawnRedisVersionStub(pong: Data, infoReply: Data) -> Int {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var boundPort: Int = 0
 
@@ -651,7 +671,7 @@ final class ActiveVulnScanTests: XCTestCase {
         var result: PortSecurityAuditResult?
         PortSecurityAuditor.shared.auditPort(
             portInfo: ListeningPortInfo(processName: "python3", pid: 1, port: 18123, isGloballyExposed: true, executablePath: nil),
-            isFirewallBlocking: false
+            rules: .init(blockAll: false)
         ) { result = $0; expectation.fulfill() }
         wait(for: [expectation], timeout: 5)
         XCTAssertFalse(result?.findings.contains { $0.title == sig?.title } ?? true)
@@ -673,7 +693,7 @@ final class ActiveVulnScanTests: XCTestCase {
     /// Serves every connection, choosing the reply by the requested path, so a scan that sends the
     /// identity probe and then the version lookup can be exercised end to end.
     private func spawnRoutingStub(routes: [String: Data]) -> Int {
-        let listener = try! NWListener(using: .tcp, on: .any)
+        let listener = try! NWListener(using: .loopbackOnly())
         let ready = DispatchSemaphore(value: 0)
         var boundPort = 0
         listener.stateUpdateHandler = { state in

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -21,9 +21,8 @@ enum AgentCheckLog {
     /// How many days (today and the days before it) the counter keeps.
     static let countDays = 30
 
-    private static var supportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+    static var supportDirectory: URL {
+        let base = StorePaths.roamSwitch
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }
@@ -101,6 +100,14 @@ enum AgentCheckLog {
     static func readCounts(from url: URL? = nil) -> Counts? {
         guard let data = try? Data(contentsOf: url ?? countsURL) else { return nil }
         return try? JSONDecoder().decode(Counts.self, from: data)
+    }
+
+    /// 数の記録は在るのに読めないとき true(`readCounts` は、無いときも読めないときも nil を返す)。
+    static func countsUnreadable(at url: URL? = nil) -> Bool {
+        let target = url ?? countsURL
+        var st = stat()
+        guard lstat(target.path, &st) == 0 else { return errno != ENOENT && errno != ENOTDIR }
+        return readCounts(from: target) == nil
     }
 
     /// Adds the call to the counter: one locked read, add and write of a small file. A file that cannot be read is

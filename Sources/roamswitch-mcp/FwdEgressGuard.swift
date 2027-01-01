@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -114,7 +114,7 @@ extension FwdEgress {
         let literal = parseHostIP(host)
         guard policy.blockPrivate else {
             if (literal.map(isMetadata) ?? false) || metadataHosts.contains(host.lowercased()) {
-                NSLog("RoamSwitch EventForwarder: destination %@ is a cloud metadata endpoint; turn on the internal-address guard to refuse it", host)
+                PublicLogText.log(String(format: "RoamSwitch EventForwarder: destination %@ is a cloud metadata endpoint; turn on the internal-address guard to refuse it", host))
             }
             return .success([])
         }

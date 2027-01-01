@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -369,8 +369,7 @@ enum PackageCveScan {
     /// `mapVersion` is newer — mirrors `ActiveVulnScan.updatedCVEMapURL` and
     /// `roamswitch-core::package_cve_scan::load_cve_map_for_ecosystem` exactly.
     static let updatedCVEMapURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+        let base = StorePaths.roamSwitch
         return base.appendingPathComponent("package_cve_map_homebrew.json")
     }()
 
@@ -618,8 +617,8 @@ extension PackageCveScan.InventoryState {
     /// What to say when nothing was inventoried (grey, never the green "nothing found").
     var nothingCheckedText: String {
         switch self {
-        case .brewMissing: return loc("Homebrewが見つかりません。何も調べていません。")
-        case .brewFailed: return loc("Homebrewのパッケージ一覧を読めませんでした。何も調べていません。")
+        case .brewMissing: return loc("Homebrewが見つかりません。何も調べていません。Homebrewを使っていなければ、このままでかまいません。")
+        case .brewFailed: return loc("Homebrewのパッケージ一覧を読めませんでした。何も調べていません。ターミナルで brew list が終わるか確かめて、もう一度調べてください。")
         case .read: return loc("インストール済みのHomebrewパッケージがありません。何も調べていません。")
         }
     }

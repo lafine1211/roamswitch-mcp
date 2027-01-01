@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -28,9 +28,12 @@ setvbuf(stdout, nil, _IONBF, 0)
 let newline = Data([0x0A])
 
 while let line = readLine(strippingNewline: true) {
-    guard let data = line.data(using: .utf8) else { continue }
-    for response in MCPServer.handleLine(data) {
-        FileHandle.standardOutput.write(response)
-        FileHandle.standardOutput.write(newline)
+    // run loop が無いので、1 件ごとに一時オブジェクトを解放する(しないと、繋いだままのあいだ増え続ける)。
+    autoreleasepool {
+        guard let data = line.data(using: .utf8) else { return }
+        for response in MCPServer.handleLine(data) {
+            FileHandle.standardOutput.write(response)
+            FileHandle.standardOutput.write(newline)
+        }
     }
 }

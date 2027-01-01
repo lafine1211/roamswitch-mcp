@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -115,7 +115,7 @@ enum TailnetRouteOverlap {
     /// offline is left out. Default routes are left out (an exit node is not a subnet route). nil when the output is
     /// not a status JSON.
     static func parsePeers(_ data: Data) -> [Peer]? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        guard let root = (try? OutsideJSON.object(with: data)) as? [String: Any] else { return nil }
         guard root["BackendState"] is String else { return nil }
         var out: [Peer] = []
         let peers = (root["Peer"] as? [String: Any]) ?? [:]
@@ -138,7 +138,7 @@ enum TailnetRouteOverlap {
 
     /// `tailscale debug prefs`: only `RouteAll` and `AdvertiseRoutes` are kept (that JSON also carries private keys).
     static func parsePrefs(_ data: Data) -> Prefs? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let root = (try? OutsideJSON.object(with: data)) as? [String: Any],
               let routeAll = root["RouteAll"] as? Bool else { return nil }
         var advertised: [CIDR] = []
         switch root["AdvertiseRoutes"] {

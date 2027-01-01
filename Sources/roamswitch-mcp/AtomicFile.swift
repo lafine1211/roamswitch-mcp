@@ -1,11 +1,49 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
 // ─────────────────────────────────────────────────────────────────────────────
 import Foundation
 import Darwin
+
+/// 止める、通信を止める、の途中では、書いた内容がディスクに届くのを待たない。ディスクが混んでいると 1 回に何秒もかかり、そのあいだ
+/// 書き込みと通信が続くため。書くこと自体は先に行うので、このプロセスが途中で終わっても内容は残る。待つのは、`during` を抜けるとき。
+public enum DiskFlush {
+    private static let key = "RoamSwitch.DiskFlush.later"
+    /// 試験用。書いた内容を待つたびに、その場所を渡して呼ぶ。
+    static var flushHook: ((String) -> Void)?
+    private final class Later { var paths: [String] = [] }
+
+    /// `body` のあいだ、このスレッドの書き込みは完了を待たない。終わったら、まとめて待つ。
+    public static func after<T>(_ body: () throws -> T) rethrows -> T {
+        let thread = Thread.current.threadDictionary
+        guard thread[key] == nil else { return try body() }
+        let later = Later()
+        thread[key] = later
+        defer {
+            thread.removeObject(forKey: key)
+            for path in later.paths { flush(path) }
+        }
+        return try body()
+    }
+
+    /// 開いているファイルの内容がディスクに届くのを待つ。あとで待つときは 0 を返す。`path` は、書き終えたあとの場所。
+    static func now(_ fd: Int32, path: String) -> Int32 {
+        flushHook?(path)
+        guard let later = Thread.current.threadDictionary[key] as? Later else { return fsync(fd) }
+        if !later.paths.contains(path) { later.paths.append(path) }
+        return 0
+    }
+
+    private static func flush(_ path: String) {
+        // もう消えているもの(一時的なもの)は待たない。
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        _ = fsync(fd)
+        close(fd)
+    }
+}
 
 /// The one way a state file is replaced (the Mac counterpart of the Linux edition's `write_private_atomic`).
 ///
@@ -24,6 +62,9 @@ import Darwin
 ///    appears under its name with a wider mode.
 /// 4. `fsync` on the file, `rename` onto the name, `fsync` on the directory.
 /// Any failure removes the temporary file and leaves the destination as it was.
+///
+/// `sync: false` を渡すと 4 の `fsync` を両方省く(一時ファイルと rename だけ)。電源断で失っても困らず、混んだディスクで
+/// 書き込みが遅れると困る記録(見張りに渡す生きている印)に使う。
 ///
 /// A damaged file is still the caller's to keep aside (`StoredRecordFile.loadForUpdate` / `mayReplace`): this replaces
 /// whatever is there.
@@ -52,19 +93,22 @@ public enum AtomicFile {
     /// failure in the middle of a write.
     static var beforeRenameHook: ((String) throws -> Void)?
 
-    public static func write(_ data: Data, to url: URL, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode) throws {
-        try write(data, toPath: url.path, mode: mode, newFileMode: newFileMode)
+    public static func write(_ data: Data, to url: URL, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode, sync: Bool = true) throws {
+        try write(data, toPath: url.path, mode: mode, newFileMode: newFileMode, sync: sync)
     }
 
     public static func write(_ string: String, to url: URL, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode) throws {
         try write(Data(string.utf8), toPath: url.path, mode: mode, newFileMode: newFileMode)
     }
 
-    public static func write(_ string: String, toPath path: String, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode) throws {
-        try write(Data(string.utf8), toPath: path, mode: mode, newFileMode: newFileMode)
+    public static func write(_ string: String, toPath path: String, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode, keepOwner: Bool = true) throws {
+        try write(Data(string.utf8), toPath: path, mode: mode, newFileMode: newFileMode, keepOwner: keepOwner)
     }
 
-    public static func write(_ data: Data, toPath path: String, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode) throws {
+    /// `keepOwner`: 元のファイルの持ち主を引き継ぐ。root だけが書くはずのファイルでは引き継がない(持ち主が変わって使えなくなった
+    /// ものを、書き直しても使えないままにしない)。
+    public static func write(_ data: Data, toPath path: String, mode: mode_t? = nil, newFileMode: mode_t = defaultNewFileMode, sync: Bool = true,
+                             keepOwner: Bool = true) throws {
         var st = stat()
         var existing: stat?
         if lstat(path, &st) == 0 {
@@ -102,9 +146,9 @@ public enum AtomicFile {
             return 0
         }
         if written != 0 { throw fail("write", written) }
-        if geteuid() == 0, let existing, fchown(fd, existing.st_uid, existing.st_gid) != 0 { throw fail("fchown", errno) }
+        if keepOwner, geteuid() == 0, let existing, fchown(fd, existing.st_uid, existing.st_gid) != 0 { throw fail("fchown", errno) }
         if fchmod(fd, finalMode) != 0 { throw fail("fchmod", errno) }
-        if fsync(fd) != 0 { throw fail("fsync", errno) }
+        if sync, DiskFlush.now(fd, path: path) != 0 { throw fail("fsync", errno) }
         if let hook = beforeRenameHook {
             do { try hook(tmp) } catch { throw fail("hook", EIO) }
         }
@@ -116,9 +160,10 @@ public enum AtomicFile {
         }
         // The rename is in the directory: flush it too. A directory that cannot be opened is not a failed write (the
         // file is in place); it only loses the guarantee across a power cut.
+        guard sync else { return }
         let dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         if dfd >= 0 {
-            _ = fsync(dfd)
+            _ = DiskFlush.now(dfd, path: dir)
             close(dfd)
         }
     }
@@ -139,5 +184,37 @@ public enum AtomicFile {
         }
         defer { flock(fd, LOCK_UN) }
         return try body()
+    }
+
+    /// 上限つきの `withLock`。`body` には、排他を取れたかを渡す。取れなかったとき(ほかの書き手が `limit` を過ぎても離さない、
+    /// ロック用のファイルを開けない)に、書くかどうかは呼び出し元が決める。検知・凍結・遮断の続きを止めないために使う。
+    /// ロック用のファイルは 0600 で、リンクはたどらない。`body` の中では、外のプログラムの実行、通知の送信をしない。
+    @discardableResult
+    public static func withLock<T>(_ path: String, waitingUpTo limit: TimeInterval, _ body: (Bool) throws -> T) rethrows -> T {
+        let fd = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            PublicLogText.log(String(format: "RoamSwitch: the lock of %@ could not be opened (errno %d)", (path as NSString).lastPathComponent, errno))
+            return try body(false)
+        }
+        defer { close(fd) }
+        let deadline = ProcessInfo.processInfo.systemUptime + limit
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            if errno == EINTR { continue }
+            guard errno == EWOULDBLOCK, ProcessInfo.processInfo.systemUptime < deadline else {
+                PublicLogText.log(String(format: "RoamSwitch: %@ is in use by another writer; not waiting any longer", (path as NSString).lastPathComponent))
+                return try body(false)
+            }
+            usleep(5_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try body(true)
+    }
+
+    /// UserDefaults に置く記録(アプリ、MCP サーバー、見張り役が同じものを書く)の排他に使うパス。試験の実行では、
+    /// 本物のフォルダーに何も作らない。
+    public static func preferencesLockPath(_ name: String) -> String {
+        let dir = StorePaths.roamSwitch.path
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir + "/" + name
     }
 }

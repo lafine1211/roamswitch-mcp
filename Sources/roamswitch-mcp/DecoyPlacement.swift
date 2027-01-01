@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -62,6 +62,14 @@ enum CanaryGuardPlacement {
         return DecoyPlacementRecord(placed: placed, expected: expected, realFilesKept: 0, specialSkipped: 0,
                                     writeFailed: max(0, expected - placed), at: now.timeIntervalSince1970)
     }
+
+    /// おとりが足りないときに、メニューの説明に出す文。足りていれば nil。
+    static func shortfall(_ record: DecoyPlacementRecord?, isolated: Bool) -> String? {
+        guard let record, record.placed < record.expected else { return nil }
+        return locFormat(isolated ? missingWhileIsolatedKey : missingKey, record.expected - record.placed)
+    }
+    static let missingWhileIsolatedKey = "足りないおとり: %d個。隔離を解除すると、置き直します。"
+    static let missingKey = "足りないおとり: %d個。消されたか移されたものは、まもなく確認します。置けない場所があるときは、そのフォルダーがあるか、RoamSwitch に「フォルダとファイル」の許可があるかを確かめてください。"
 }
 
 enum DecoyPlacementStore {

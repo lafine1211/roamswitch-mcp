@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -146,7 +146,7 @@ public final class ActionJournal {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == expectedOwner, (st.st_mode & 0o022) == 0 else { return }
         line = AppendLine.prefixed(line, fd: fd)
         _ = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-        _ = fsync(fd)
+        _ = DiskFlush.now(fd, path: path)
         if Int(st.st_size) + line.count > Self.compactAboveBytes { compactLocked() }
     }
 
@@ -177,7 +177,7 @@ public final class ActionJournal {
         let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-        _ = fsync(fd)
+        _ = DiskFlush.now(fd, path: path)
         close(fd)
         guard written == data.count, rename(temp, path) == 0 else { unlink(temp); return }
     }

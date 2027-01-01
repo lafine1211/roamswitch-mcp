@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -224,35 +224,6 @@ final class PromptInjectionSignalsTests: XCTestCase {
 /// describe injection wording on purpose (the agent-setup and MCP-config audits); those tools scan
 /// only their data fields (`Scope`), and every other app string must stay quiet.
 final class PromptInjectionSignalsOwnTextTests: XCTestCase {
-
-    /// Every localized value in Localizable.xcstrings (all languages) plus the Japanese keys.
-    private func allAppStrings() throws -> [(key: String, text: String)] {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("RoamSwitch/Localizable.xcstrings")
-        // The standalone roamswitch-mcp mirror has no app resources to sweep.
-        try SourceTree.require(FileManager.default.fileExists(atPath: url.path), "Localizable.xcstrings is not part of this source tree")
-        let data = try Data(contentsOf: url)
-        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let strings = try XCTUnwrap(root["strings"] as? [String: Any])
-        var out: [(String, String)] = []
-        for (key, entry) in strings {
-            out.append((key, key))
-            let locs = (entry as? [String: Any])?["localizations"] as? [String: Any] ?? [:]
-            for (_, loc) in locs {
-                if let v = ((loc as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String { out.append((key, v)) }
-            }
-        }
-        return out
-    }
-
-    func testNoAppStringTripsTheDetectorExceptTheKnownDescriptiveOnes() throws {
-        var tripped: Set<String> = []
-        for (key, text) in try allAppStrings() where !PromptInjectionSignals.scan(text).isEmpty { tripped.insert(key) }
-        // Explanations that quote injection wording on purpose; their tools scan data fields only.
-        let known: Set<String> = Set(AgentSetupAuditor.findingIDs.map { AgentSetupAuditor.message($0) })
-        let unexpected = tripped.subtracting(known)
-        XCTAssertTrue(unexpected.isEmpty, "app strings that trip the detector: \(unexpected.sorted())")
-    }
 
     func testAuditToolsDoNotWarnAboutTheirOwnExplanations() {
         // `message` is RoamSwitch's text in the two audits; the scan covers the data fields only.

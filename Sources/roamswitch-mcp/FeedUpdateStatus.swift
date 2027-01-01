@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -113,17 +113,14 @@ enum FeedUpdateStatusStore {
     }
 
     static func day(_ t: Double) -> String {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: Date(timeIntervalSince1970: t))
+        Date(timeIntervalSince1970: t).shown(date: .abbreviated)
     }
 
     /// One line for a window or a menu: when it last updated, and the failure if the last attempt failed.
     static func line(_ record: FeedUpdateRecord) -> String {
         let when = record.lastSuccessAt.map { String(format: loc("最後に更新できた日時: %@"), day($0)) } ?? loc("まだ更新できていません")
         guard record.isFailing, let message = record.lastError else { return when }
-        return when + " / " + String(format: loc("直近の更新は失敗しました: %@"), message)
+        return when + " / " + String(format: loc("直近の更新は失敗しました。インターネットにつながっているか確かめてください。RoamSwitchを再起動すると、すぐに更新を確認します。(詳細: %@)"), message)
     }
 
     /// Nothing to say when the feed is fine and nothing was ever tried.

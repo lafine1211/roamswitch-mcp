@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -288,10 +288,10 @@ extension LinkSafetyAuditor {
 
     func analyzeURLWithRedirects(_ urlString: String, tracer: LinkRedirectTracer, emailDNS: EmailDNSChecker = EmailDNSChecker(), now: Date = Date()) async -> LinkAuditReport {
         let baseReport = analyzeURL(urlString)
-        if baseReport.isEmailAddress {
+        if baseReport.isEmailAddress, !baseReport.isUnreadable {
             return await analyzeEmailWithDNS(baseReport, emailDNS: emailDNS)
         }
-        guard let url = URL(string: baseReport.finalURLString) else { return baseReport }
+        guard !baseReport.isUnreadable, let url = URL(string: baseReport.finalURLString) else { return baseReport }
 
         // Safely trace redirects without executing page content or downloading full payload
         let trace = await tracer.trace(from: url)
@@ -304,7 +304,7 @@ extension LinkSafetyAuditor {
         var score = baseReport.score
         var finalURL = baseReport.finalURLString
         var domain = baseReport.domain
-        var isHTTPS = baseReport.isHTTPS
+        var isHTTPS = baseReport.isHTTPS, schemeGiven = baseReport.schemeGiven
         // A short link: once the trace knows where it leads, the target is judged below and "target unknown" no longer holds
         // (its penalty is given back). When the trace could not get there, the factor says so instead of the offline wording.
         if factors.contains(where: { $0.kind == .urlShortener }) {
@@ -319,15 +319,27 @@ extension LinkSafetyAuditor {
                 }
             }
         }
-        if urls.count > 1, let lastURL = urls.last {
+        // 転送先がアプリなどを開くアドレスなら、Web のリンクとしては調べない。その手前までの Web の宛先を調べる。
+        let schemes = urls.map { URL(string: $0)?.scheme?.lowercased() ?? String($0.prefix { $0 != ":" }) }
+        let web = zip(urls, schemes).filter { ["http", "https"].contains($0.1) }.map(\.0)
+        if urls.count > 1, let last = urls.last, let scheme = schemes.last, last != web.last {
+            let shown = String(scheme.filter { $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }.prefix(40)) + ":"
+            score = min(score, 75)
+            factors.append(LinkRiskFactor(title: loc("Webページ以外を開くアドレスに転送されます"),
+                                          detail: String(format: loc("このリンクは、アプリなど、Webページ以外を開くアドレス(%@)に転送されます。開く先に心当たりがなければ、開かないでください。"), shown),
+                                          isSevere: false, kind: .redirectToApp))
+            finalURL = last
+        }
+        if web.count > 1, let lastURL = web.last {
             let finalReport = analyzeURL(lastURL)
             for factor in finalReport.riskFactors where !factors.contains(where: { $0.title == factor.title }) {
                 factors.append(factor)
             }
             score = min(score, finalReport.score)
-            finalURL = lastURL
+            if lastURL == urls.last { finalURL = lastURL }
             domain = URL(string: lastURL)?.host ?? finalReport.domain
             isHTTPS = URL(string: lastURL)?.scheme?.lowercased() == "https"
+            schemeGiven = true   // 転送先の URL には種類が書いてある
         }
         // A public link that sends you to an internal address (a request-forgery trick, or a lure into a local service).
         if urls.count > 1, case .internalAddress? = trace.block {
@@ -347,7 +359,8 @@ extension LinkSafetyAuditor {
             score = min(score, 75)
             factors.append(LinkRiskFactor(
                 title: loc("リダイレクト先を確認できませんでした"),
-                detail: loc("このMacからリンク先へ直接つなげなかったため、リダイレクトを追跡できていません。プロキシが必須の環境やオフラインでは、追跡できません（この診断は、プロキシを通さず、確かめたアドレスへ直接つなぎます）。リンクが安全かどうかは、判断できていません。"),
+                detail: loc("このMacからリンク先へ直接つなげなかったため、リダイレクトを追跡できていません。プロキシが必須の環境やオフラインでは、追跡できません（この診断は、プロキシを通さず、確かめたアドレスへ直接つなぎます）。リンクが安全かどうかは、判断できていません。")
+                    + " " + loc("インターネットにつながっているか確かめて、もう一度診断してください。"),
                 isSevere: false,
                 kind: .redirectNotTraced
             ))
@@ -385,7 +398,8 @@ extension LinkSafetyAuditor {
             riskLevel: riskLevel,
             riskFactors: factors,
             isHTTPS: isHTTPS,
-            redirectBlockedReason: trace.block?.reason
+            redirectBlockedReason: trace.block?.reason,
+            schemeGiven: schemeGiven
         )
     }
 
@@ -438,7 +452,8 @@ extension LinkSafetyAuditor {
             score = min(score, 75)
             factors.append(LinkRiskFactor(
                 title: loc("メールのDNS記録を確認できませんでした"),
-                detail: loc("DNSの問い合わせに失敗した（オフライン、DNSの応答がない、または拒否された）ため、MX・SPF・DMARCの一部または全部を評価していません。記録がないという意味ではありません。メールの安全かどうかは、判断できていません。"),
+                detail: loc("DNSの問い合わせに失敗した（オフライン、DNSの応答がない、または拒否された）ため、MX・SPF・DMARCの一部または全部を評価していません。記録がないという意味ではありません。メールの安全かどうかは、判断できていません。")
+                    + " " + loc("インターネットにつながっているか確かめて、もう一度診断してください。"),
                 isSevere: false,
                 kind: .emailDNSNotChecked
             ))

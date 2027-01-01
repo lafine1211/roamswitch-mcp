@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -85,7 +85,7 @@ enum WatchdogAgentSnapshot {
     static let freshSecs: Double = 180
 
     static func write(_ state: WatchdogAgentState, now: Double, defaults: UserDefaults = .standard) {
-        defaults.set(["state": state.rawValue, "at": now] as [String: Any], forKey: defaultsKey)
+        defaults.setStamped(["state": state.rawValue], forKey: defaultsKey, now: now, freshSecs: freshSecs)
     }
 
     static func read(defaults: UserDefaults, now: Double) -> WatchdogAgentState? {

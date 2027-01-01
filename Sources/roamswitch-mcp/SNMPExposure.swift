@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -198,14 +198,15 @@ enum SNMPExposure {
             title: loc("SNMPの公開設定"),
             isPassed: isPassed,
             statusText: statusText,
-            detail: loc("macOS に入っている SNMP サービス (snmpd) の設定と待ち受けを確認します。コミュニティ名がSNMPの初期値のまま、接続元もOIDも限っていない行があると不合格です。snmpd が待ち受け中なら強い警告に、停止中なら、有効にした時点で公開される警告になります。標準の設定は、1つのOIDだけに限っているので合格です。設定ファイルと、ローカルの待ち受け一覧だけを読みます。snmpd は起動せず、外部への通信もしません。コミュニティ名は表示も記録もしません。"),
+            detail: loc("macOS に入っている SNMP サービス (snmpd) の設定と待ち受けを確認します。コミュニティ名がSNMPの初期値のまま、接続元もOIDも限っていない行があると不合格です。snmpd が待ち受け中なら、いまほかの機器から情報を読み取れる状態だと警告します。停止中なら、有効にした時点でその状態になると警告します。標準の設定は、1つのOIDだけに限っているので合格です。設定ファイルと、ローカルの待ち受け一覧だけを読みます。snmpd は起動せず、外部への通信もしません。コミュニティ名は表示も記録もしません。"),
             recommendation: recommendation,
             settingsURL: nil,
             isApplicable: isApplicable,
             checkId: "snmp_exposure",
             cisControlID: "4.8",
             nistCsfCategories: ["PR.PS-01"],
-            inconclusiveReason: inconclusiveReason
+            inconclusiveReason: inconclusiveReason,
+            unconfirmedAdvice: recommendation
         )
     }
 }

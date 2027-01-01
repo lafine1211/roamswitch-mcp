@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -21,7 +21,7 @@ enum RuntimeThreatStatusReader {
     /// `defaults` must be the app's real shared preferences domain — see
     /// `CanaryStatusReader`'s doc comment for why `RoamSwitchMCPServer` must
     /// pass the shared-suite instance rather than `UserDefaults.standard`.
-    static func currentStatus(defaults: UserDefaults = .standard) -> (isEnabled: Bool, isIsolated: Bool, lastContainmentDate: Date?, lastIncident: SecurityLogEvent?) {
+    static func currentStatus(defaults: UserDefaults = .standard) -> (isEnabled: Bool, isIsolated: Bool, lastContainmentDate: Date?, lastIncident: SecurityLogEvent?, lastIncidentUnreadable: Bool) {
         let isEnabled = defaults.bool(forKey: enabledKey)
         let isIsolated = defaults.bool(forKey: isolatedKey)
         let lastContainmentDate: Date?
@@ -36,6 +36,7 @@ enum RuntimeThreatStatusReader {
         } else {
             lastIncident = nil
         }
-        return (isEnabled, isIsolated, lastContainmentDate, lastIncident)
+        let unreadable = lastIncident == nil && defaults.object(forKey: lastIncidentKey) != nil
+        return (isEnabled, isIsolated, lastContainmentDate, lastIncident, unreadable)
     }
 }

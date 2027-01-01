@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -29,11 +29,29 @@ public struct ExecProcessTree: Codable, Equatable {
     public var truncated: Bool
 }
 
+/// Mac の起動をまたいだ記録の取り違えを防ぐ。プロセス番号は起動のたびに小さい番号から振り直されるので、前の起動の記録の番号は、
+/// いま同じ番号を持つプロセスとは関係がない。
+public enum ExecBoot {
+    /// この Mac が起動した時刻(`kern.boottime`)。読めないときは nil。
+    public static func time() -> Double? {
+        var tv = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &tv, &size, nil, 0) == 0, tv.tv_sec > 0 else { return nil }
+        return Double(tv.tv_sec) + Double(tv.tv_usec) / 1_000_000
+    }
+
+    /// 2 つの時刻が、今回の起動の前と後に分かれていない。起動の時刻が分からないときは分けない。
+    public static func same(_ a: Double, _ b: Double, boot: Double?) -> Bool {
+        guard let boot else { return true }
+        return (a >= boot) == (b >= boot)
+    }
+}
+
 /// Rebuilds a process tree from recorded exec/fork events. Pure and
 /// order-independent. Only what the recorder actually saw is known: a process
 /// that started before recording began has no node (the chain just stops).
 public enum ExecProcessTreeBuilder {
-    public static func build(records: [ExecEventRecord], pid: Int32, at: Double? = nil,
+    public static func build(records: [ExecEventRecord], pid: Int32, at: Double? = nil, boot: Double? = ExecBoot.time(),
                              maxAncestors: Int = 16, maxNodes: Int = 200) -> ExecProcessTree {
         // Incarnations: fork/exec lines only. For a pid, exec supersedes the
         // fork line that came just before it (same process, new image).
@@ -52,15 +70,18 @@ public enum ExecProcessTreeBuilder {
         func latest(pid p: Int32, notAfter t: Double?) -> ExecEventRecord? {
             guard let list = byPid[p] else { return nil }
             let eligible = t.map { limit in list.filter { $0.time <= limit } } ?? list
+            // 番号の持ち主は、起動をまたがない。基準の時刻がないときは、いちばん新しい記録の側だけを見る。
+            guard let base = t ?? eligible.last?.time else { return nil }
+            let sameBoot = eligible.filter { ExecBoot.same($0.time, base, boot: boot) }
             // Prefer the newest exec (final image), else the newest fork.
-            return eligible.last(where: { $0.kind == "exec" }) ?? eligible.last
+            return sameBoot.last(where: { $0.kind == "exec" }) ?? sameBoot.last
         }
         /// The final image of the process that `first` (its first record) started: the last exec of that number up to the point
         /// where the number changes hands (the process's own exit, or a later fork that is handed the same number). A pid is
         /// reused, so "the newest record of this pid" can be an unrelated process that started long after.
         func finalImage(of first: ExecEventRecord) -> ExecEventRecord {
             guard let list = byPid[first.pid] else { return first }
-            let after = list.filter { ($0.time, $0.seq) > (first.time, first.seq) }
+            let after = list.filter { ($0.time, $0.seq) > (first.time, first.seq) && ExecBoot.same($0.time, first.time, boot: boot) }
             let nextFork = after.first(where: { $0.kind == "fork" })?.time
             let exit = exitsByPid[first.pid]?.filter { $0 >= first.time }.min()
             let mine = after.filter { r in
@@ -101,7 +122,9 @@ public enum ExecProcessTreeBuilder {
         bfs: while qi < queue.count {
             let (parent, depth) = queue[qi]
             qi += 1
-            let kids = (byPpid[parent.pid] ?? []).filter { $0.time >= parent.time && $0.pid != parent.pid }
+            let kids = (byPpid[parent.pid] ?? []).filter {
+                $0.time >= parent.time && $0.pid != parent.pid && ExecBoot.same($0.time, parent.time, boot: boot)
+            }
             // One entry per child pid: first sighting time, final (exec) image.
             var seenKids: Set<Int32> = []
             for k in kids where !seenKids.contains(k.pid) {

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -643,6 +643,20 @@ struct SSHGuardIncident: Codable, Identifiable, Equatable {
     /// Whether the app should raise a notification for this record. A ban and a success after failures always
     /// do; a record of a ban that was withheld on purpose (an exempt source, the gateway) does not.
     var notifyUser: Bool = true
+}
+
+/// 失敗が続いた後のログイン成功を、もう一度記録して知らせるか。送信元か利用者が違えば、別の出来事として扱う。
+struct SSHGuardSuccessGate {
+    static let cooldownSecs: TimeInterval = 600
+    private var last: [String: TimeInterval] = [:]
+
+    mutating func shouldTell(source: String, user: String?, now: TimeInterval) -> Bool {
+        let key = source + "\u{1F}" + (user ?? "")
+        if let at = last[key], now - at < Self.cooldownSecs { return false }
+        if last.count >= 2048 { last = last.filter { now - $0.value < Self.cooldownSecs } }
+        last[key] = now
+        return true
+    }
 }
 
 struct SSHGuardBan: Codable, Identifiable, Equatable {

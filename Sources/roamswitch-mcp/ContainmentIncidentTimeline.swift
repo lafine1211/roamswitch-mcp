@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -292,9 +292,8 @@ public enum ContainmentIncidentTimeline {
     /// Pure path computation — no side effects, so the read-only
     /// `RoamSwitchMCPServer` (`get_incident_timeline`) can resolve it
     /// without creating directories. Only `saveAll` creates the directory.
-    private static var storeURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+    static var storeURL: URL {
+        StorePaths.roamSwitch
             .appendingPathComponent("containment_incident_timeline.json")
     }
 
@@ -341,7 +340,7 @@ public enum ContainmentIncidentTimeline {
     public static func verifyChain() -> IncidentChain.Verification {
         let result = queue.sync { IncidentChain.verify(loadAll()) }
         if !result.intact {
-            NSLog("RoamSwitch ContainmentIncidentTimeline: the record chain is broken at %d record(s); a record was edited or removed", result.breaks.count)
+            PublicLogText.log(String(format: "RoamSwitch ContainmentIncidentTimeline: the record chain is broken at %d record(s); a record was edited or removed", result.breaks.count))
         }
         return result
     }
@@ -407,9 +406,9 @@ public enum ContainmentIncidentTimeline {
             try FileManager.default.moveItem(at: url, to: target)
             defaults.set(Date(), forKey: damagedAtKey)
             defaults.set(target.lastPathComponent, forKey: damagedBackupKey)
-            NSLog("RoamSwitch ContainmentIncidentTimeline: the record could not be read; set aside as \(target.lastPathComponent)")
+            PublicLogText.log("RoamSwitch ContainmentIncidentTimeline: the record could not be read; set aside as \(target.lastPathComponent)")
         } catch {
-            NSLog("RoamSwitch ContainmentIncidentTimeline: the record could not be read and could not be set aside: \(error)")
+            PublicLogText.log("RoamSwitch ContainmentIncidentTimeline: the record could not be read and could not be set aside: \(error)")
         }
     }
 
@@ -557,6 +556,19 @@ public enum ContainmentIncidentTimeline {
         changeHook?()
     }
 
+    /// 解決していない検知の記録があるか。
+    static func hasUnresolved(source: ContainmentIncidentSource) -> Bool {
+        queue.sync { loadAll().contains { $0.source == source && $0.resolvedAt == nil } }
+    }
+
+    /// `loadRecent` に、記録を読めたかを添える(読めないときの空の一覧を「なかった」と取り違えないため)。
+    static func loadRecentWithState(limit: Int) -> (events: [ContainmentIncidentEvent], state: FileState) {
+        queue.sync {
+            let all = loadAllWithState()
+            return (Array(all.events.prefix(limit)), all.state)
+        }
+    }
+
     public static func loadRecent(limit: Int = 50) -> [ContainmentIncidentEvent] {
         queue.sync { Array(loadAll().prefix(limit)) }
     }
@@ -641,6 +653,12 @@ public enum ContainmentSummaryText {
     public static func browserCredentialExcepted(file: String, program: String) -> ContainmentSummaryCode {
         ContainmentSummaryCode("browser_credential.excepted", ["file": file, "program": program])
     }
+    public static func credentialFileExcepted(file: String, program: String) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("credential_file.excepted", ["file": file, "program": program])
+    }
+    public static func honeytokenExcepted(file: String, program: String) -> ContainmentSummaryCode {
+        ContainmentSummaryCode("honeytoken.excepted", ["file": file, "program": program])
+    }
     public static func vulnAcceptanceExpired(package: String, version: String, cve: String, reason: String) -> ContainmentSummaryCode {
         ContainmentSummaryCode("vuln_acceptance.expired", ["package": package, "version": version, "cve": cve, "reason": reason])
     }
@@ -702,8 +720,21 @@ public enum ContainmentSummaryText {
         ContainmentSummaryCode("canary.triggered", ["trigger": trigger.rawValue])
     }
     /// A decoy removed by ordinary work (a sync, a restore, a cleanup: `DecoyRemoval`), told and put back, not isolated.
-    public static func canaryRemovedOrdinary(file: String, process: String, pid: Int32) -> ContainmentSummaryCode {
-        ContainmentSummaryCode("canary.removed_ordinary", ["file": file, "process": process, "pid": String(pid)])
+    public static func canaryRemovedOrdinary(file: String, process: String, pid: Int32, movedTo: String? = nil, movedAlone: Bool = false) -> ContainmentSummaryCode {
+        let args = ["file": file, "process": process, "pid": String(pid)]
+        let code: String
+        switch (movedAlone, movedTo) {
+        case (false, nil): code = "canary.removed_ordinary"
+        case (false, _): code = "canary.moved_ordinary"
+        case (true, nil): code = "canary.file_moved_away_ordinary"
+        case (true, _): code = "canary.file_moved_ordinary"
+        }
+        return ContainmentSummaryCode(code, args.merging(movedTo.map { ["to": $0] } ?? [:]) { a, _ in a })
+    }
+    /// 隔離しているあいだに変わったおとり。
+    static func canaryChangedWhileIsolated(file: String, gone: Bool, by program: (name: String, pid: Int32)?) -> ContainmentSummaryCode {
+        ContainmentSummaryCode(gone ? "canary.gone_while_isolated" : "canary.changed_while_isolated",
+                               ["file": file].merging(program.map { ["process": $0.name, "pid": String($0.pid)] } ?? [:]) { a, _ in a })
     }
     /// `average` / `window`: the entropy figures, kept with two decimals as the sentence shows them.
     public static func entropyBurst(files: Int, average: Double?, window: Double?) -> ContainmentSummaryCode {
@@ -733,6 +764,8 @@ public enum ContainmentSummaryText {
     }
     /// The record a ransomware detection leaves in a build whose ransomware rules stop no process.
     public static let noFreezeNoteKey = "書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つからなかったため、プロセスは止めていません(Air-Gap で通信を止めました)。"
+    /// 同じく止めていないが、連なりを読めず、あるかどうかを確かめられなかったとき。
+    public static let noFreezeUnreadNoteKey = "書き込んだ処理とその親に、新しく置かれたコードがあるかを確かめられなかったため、プロセスは止めていません。アクティビティモニタで、知らないプロセスやスクリプトが動いていないかを確かめ、あれば終了してください。"
     public enum ClickFixPattern: String { case known, base64Osascript = "base64_osascript", base64PipeShell = "base64_pipe_shell",
                                               base64ShellRun = "base64_shell_run" }
     /// `name`: the signature name, for `.known` only.
@@ -757,8 +790,9 @@ public enum ContainmentSummaryText {
     /// ended by the time of the detection; `why` is `no_parent`, or why its parent `parent` / `parent_pid` is never paused) or
     /// `unknown` (no writer was named). Absent when the writer itself was paused, and on records from before it existed.
     /// `c` with the note that this build's ransomware rules stop no process (`noFreezeNoteKey`).
-    public static func addingNoFreeze(_ c: ContainmentSummaryCode) -> ContainmentSummaryCode {
-        ContainmentSummaryCode(c.code, c.args.merging(["no_freeze": "1"]) { _, new in new })
+    /// `unread`: なかったのではなく、確かめられなかった(`noFreezeUnreadNoteKey`)。
+    public static func addingNoFreeze(_ c: ContainmentSummaryCode, unread: Bool = false) -> ContainmentSummaryCode {
+        ContainmentSummaryCode(c.code, c.args.merging(["no_freeze": unread ? "unread" : "1"]) { _, new in new })
     }
 
     public static func addingPause(_ c: ContainmentSummaryCode, _ pause: [String: String]) -> ContainmentSummaryCode {
@@ -777,6 +811,12 @@ public enum ContainmentSummaryText {
     static let chainPausedKey = "書き込んだ処理か、それを起動したプログラムに、パッケージに入っていない新しいコード %1$@ がありました(%2$@)。それを動かしていた %3$@ (PID %4$@) と、それが起動したプロセスを一時停止しました。"
     /// `pause` = `chain` with `stage` = `certain`: the two-stage stop's stage 1 (`RansomTwoStageStop`).
     static let chainCertainPausedKey = "確実な暗号化として、%1$@ (PID %2$@) と、それが起動したプロセスを一時停止しました。"
+    /// 記録は、止めるのを頼む前に書く。止まったかどうかは、頼んだあとの別の記録に出る(`RansomwareContainmentManager.recordPauseResult`)。
+    /// 上の 2 つと下の文は、`asked` の印がない、前の版の記録に使う。
+    static let chainAskedKey = "書き込んだ処理か、それを起動したプログラムに、パッケージに入っていない新しいコード %1$@ がありました(%2$@)。それを動かしていた %3$@ (PID %4$@) と、それが起動したプロセスの一時停止をヘルパーに依頼しました。"
+    static let chainCertainAskedKey = "確実な暗号化として、%1$@ (PID %2$@) と、それが起動したプロセスの一時停止をヘルパーに依頼しました。"
+    static let chainShellAskedKey = "対話のシェル %1$@ (PID %2$@) の一時停止も依頼しました。"
+    static let chainAskedResultKey = "止まったかどうかは、このあとの記録に残します。"
     static let chainShellPausedKey = "対話のシェル %1$@ (PID %2$@) も一時停止しました。"
     /// Why the code counts as an attacker's, by `RansomChainFreeze.Place.rawValue`.
     static let chainPlaceKeys: [String: String] = [
@@ -809,6 +849,12 @@ public enum ContainmentSummaryText {
         lang.hasPrefix("ja") || lang.hasPrefix("zh") ? "" : " "
     }
 
+    /// 次の文を続けられるように、文の終わりの記号がなければ付ける。
+    static func ended(_ s: String, _ lang: String) -> String {
+        guard let last = s.last, !"。．.!?！？".contains(last) else { return s }
+        return s + (sentenceSeparator(lang).isEmpty ? "。" : ".")
+    }
+
     static func pauseText(_ a: [String: String], _ lang: String, forNotice: Bool) -> String? {
         let sep = sentenceSeparator(lang)
         switch a["pause"] {
@@ -835,12 +881,13 @@ public enum ContainmentSummaryText {
             guard !forNotice, let code = a["code"], let runner = a["runner"], let pidText = a["runner_pid"], let pid = Int32(pidText) else { return nil }
             let place = a["place"].flatMap { chainPlaceKeys[$0] }.map { loc($0, localeCode: lang) } ?? ""
             // The two-stage stop's stage 1 (`RansomTwoStageStop`): certain by the decoy, the converted files and the code's signature.
-            var text = a["stage"] == "certain" ? String(format: loc(chainCertainPausedKey, localeCode: lang), runner, pidText)
-                                               : String(format: loc(chainPausedKey, localeCode: lang), code, place, runner, pidText)
+            let asked = a["asked"] == "1"
+            var text = a["stage"] == "certain" ? String(format: loc(asked ? chainCertainAskedKey : chainCertainPausedKey, localeCode: lang), runner, pidText)
+                                               : String(format: loc(asked ? chainAskedKey : chainPausedKey, localeCode: lang), code, place, runner, pidText)
             if let shell = a["shell"], let spid = a["shell_pid"] {
-                text += sep + String(format: loc(chainShellPausedKey, localeCode: lang), shell, spid)
+                text += sep + String(format: loc(asked ? chainShellAskedKey : chainShellPausedKey, localeCode: lang), shell, spid)
             }
-            return text + sep + String(format: loc(pausedResumeKey, localeCode: lang), pid, pid)
+            return text + sep + (asked ? loc(chainAskedResultKey, localeCode: lang) : String(format: loc(pausedResumeKey, localeCode: lang), pid, pid))
         default:
             return nil
         }
@@ -852,11 +899,11 @@ public enum ContainmentSummaryText {
     public static func text(for c: ContainmentSummaryCode, localeCode: String? = nil) -> String? {
         let lang = localeCode ?? AppLanguage.activeLocaleCode
         // A ransomware detection of a build that stops no process for it: the sentence, then that note.
-        if c.args["no_freeze"] == "1" {
+        if let noFreeze = c.args["no_freeze"] {
             var rest = c.args
             rest["no_freeze"] = nil
             guard let base = text(for: ContainmentSummaryCode(c.code, rest), localeCode: lang) else { return nil }
-            return base + sentenceSeparator(lang) + loc(noFreezeNoteKey, localeCode: lang)
+            return ended(base, lang) + sentenceSeparator(lang) + loc(noFreeze == "unread" ? noFreezeUnreadNoteKey : noFreezeNoteKey, localeCode: lang)
         }
         let a = c.args
         func f(_ key: String, _ names: [String]) -> String? {
@@ -867,6 +914,8 @@ public enum ContainmentSummaryText {
         switch c.code {
         case "browser_credential.access": return f("ブラウザ認証情報ストア(%@)への不審なアクセスを検知", ["file"])
         case "browser_credential.excepted": return f("ブラウザ認証情報ストア(%1$@)へのアクセスを、利用者が除外したプログラム(%2$@)のものとして、通知せずに記録しました", ["file", "program"])
+        case "credential_file.excepted": return f("認証情報ファイル(%1$@)の読み取りを、利用者が例外にしたプログラム(%2$@)のものとして、通知せずに記録しました", ["file", "program"])
+        case "honeytoken.excepted": return f("偽の認証情報ファイル(%1$@)の読み取りを、利用者が例外にしたプログラム(%2$@)のものとして、通知せずに記録しました", ["file", "program"])
         case "vuln_acceptance.expired":
             return f("脆弱性の受容が期限切れになりました: %@ %@ の %@。再び要対応として表示します。受容した理由: %@", ["package", "version", "cve", "reason"])
         case "network_settings.changed": return loc("ネットワーク設定の変化を検知(DNS・ルーター・プロキシ)", localeCode: lang)
@@ -901,7 +950,16 @@ public enum ContainmentSummaryText {
             guard a["repeated"] == "1" else { return title + " — " + process }
             return title + " — " + process + " " + loc("(5分以内の同じ検知の繰り返し。通知はしていません)", localeCode: lang)
         case "reverse_shell.suspected": return f("リバースシェルの疑い: %1$@ が %2$@ に接続", ["process", "peer"])
+        case "canary.moved_ordinary": return f("おとりのファイル %1$@ を %2$@(PID %3$@)がフォルダーごと移しました。移した先: %4$@。同期や後片付けとみて、通信は止めていません", ["file", "process", "pid", "to"])
+        case "canary.file_moved_ordinary": return f("おとりのファイル %1$@ を %2$@(PID %3$@)が移しました。移した先: %4$@。同期や後片付けとみて、通信は止めていません", ["file", "process", "pid", "to"])
+        case "canary.file_moved_away_ordinary": return f("おとりのファイル %1$@ を %2$@(PID %3$@)が移しました。同期や後片付けとみて、通信は止めていません", ["file", "process", "pid"])
         case "canary.removed_ordinary": return f("おとりのファイル %1$@ を %2$@(PID %3$@)が消しました。同期や後片付けとみて、通信は止めていません", ["file", "process", "pid"])
+        case "canary.changed_while_isolated":
+            return a["process"] == nil ? f("隔離中に、おとりのファイル %@ が変わりました", ["file"])
+                : f("隔離中に、おとりのファイル %1$@ を %2$@(PID %3$@)が変えました", ["file", "process", "pid"])
+        case "canary.gone_while_isolated":
+            return a["process"] == nil ? f("隔離中に、おとりのファイル %@ が消えたか、移されました", ["file"])
+                : f("隔離中に、おとりのファイル %1$@ を %2$@(PID %3$@)が消したか、移しました", ["file", "process", "pid"])
         case "canary.triggered":
             switch a["trigger"].flatMap(RansomwareCanaryTrigger.init(rawValue:)) {
             case .deletedOrRenamed: return loc("不審なファイルの削除または拡張子改ざんを検知", localeCode: lang)

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -327,8 +327,8 @@ public enum SecretLeakScanning {
                     guard let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: scanMaxFileBytes) else { continue }
                     let sniffLen = min(data.count, 8192)
                     if data.prefix(sniffLen).contains(0) { continue }
-                    guard let text = String(data: data, encoding: .utf8) else { continue }
-                    results.append(contentsOf: auditText(text, filePath: entry.path))
+                    // UTF-8 でないバイトが混じっていても、読めた行は調べる。
+                    results.append(contentsOf: auditText(String(decoding: data, as: UTF8.self), filePath: entry.path))
                 }
             }
         }

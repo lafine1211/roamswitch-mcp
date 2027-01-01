@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -165,8 +165,12 @@ final class AgentCheckTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let counts = dir.appendingPathComponent("agent_check_counts.json")
         XCTAssertNil(AgentCheckLog.readCounts(from: counts))
+        XCTAssertFalse(AgentCheckLog.countsUnreadable(at: counts))
         try "{not json".write(to: counts, atomically: true, encoding: .utf8)
         XCTAssertNil(AgentCheckLog.readCounts(from: counts))
+        XCTAssertTrue(AgentCheckLog.countsUnreadable(at: counts))
+        XCTAssertTrue(MCPServer.agentCheckPayload(nil, unreadable: true).note.contains("could not be read"))
+        XCTAssertFalse(MCPServer.agentCheckPayload(nil).note.contains("could not be read"))
         XCTAssertTrue(AgentCheckLog.recordCount(decision: .allow, to: counts))
         XCTAssertEqual(AgentCheckLog.readCounts(from: counts)?.days.values.map(\.allow).reduce(0, +), 1)
     }
@@ -183,7 +187,7 @@ final class AgentCheckTests: XCTestCase {
         XCTAssertEqual(p.days[0].deny, 1)
         XCTAssertEqual(p.days[1].allow, 1)
         XCTAssertEqual(p.lastDecisionAt, "2026-11-18T12:00:00Z")
-        let status = MCPResponseFormatting.makeGuardStatusPayload(gatewayMAC: nil, defaults: UserDefaults(suiteName: "rs-test-\(UUID().uuidString)")!, agentCheck: p)
+        let status = MCPResponseFormatting.makeGuardStatusPayload(gatewayMAC: nil, defaults: TestScratch.defaults(labelled: "rs-test-\(UUID().uuidString)")!, agentCheck: p)
         let json = String(decoding: try JSONEncoder().encode(status), as: UTF8.self)
         XCTAssertTrue(json.contains("\"agentCheck\""))
         XCTAssertFalse(json.contains("Bash"), "no tool name")

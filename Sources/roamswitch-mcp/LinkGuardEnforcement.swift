@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -58,6 +58,6 @@ enum LinkFilterApprovalPolicy {
     static func noticeTitle() -> String { "⚠️ " + loc("リンク保護のシステム拡張が、承認待ちです") }
 
     static func noticeBody() -> String {
-        loc("承認するまで、リンク保護は /etc/hosts の一覧だけで動き、DNSを暗号化するブラウザー(DoH)の接続は止められません。メニューの「リンク保護」→「システム拡張を承認 (システム設定を開く)…」から開き、RoamSwitchを許可してください。")
+        loc("承認するまで、リンク保護は /etc/hosts の一覧だけで動き、DNSを暗号化するブラウザー(DoH)の接続は止められません。メニューの「リンク保護」→「システム拡張を承認 (システム設定を開く)…」から開き、RoamSwitchを許可してください。\n場所: メニュー「マルウェア対策 (XProtect & ClamAV)」→「リンク保護 (フィッシング接続の検知) (Pro)」")
     }
 }

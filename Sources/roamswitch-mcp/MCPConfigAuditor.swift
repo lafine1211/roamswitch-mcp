@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -214,7 +214,7 @@ enum MCPConfigAuditor {
         let name = (path as NSString).lastPathComponent.lowercased()
         if (name as NSString).pathExtension == "toml" { return TOMLSubset.parse(data) }
         let options: JSONSerialization.ReadingOptions = name == "opencode.json" || name == "opencode.jsonc" ? [.json5Allowed] : []
-        return (try? JSONSerialization.jsonObject(with: data, options: options)) as? [String: Any]
+        return (try? OutsideJSON.object(with: data, options: options, maxDepth: OutsideJSON.maxRecursiveDepth)) as? [String: Any]
     }
 
     /// OpenCode writes a local server as `{"type": "local", "command": ["npx", "-y", "pkg"], "environment": {…}}`: the

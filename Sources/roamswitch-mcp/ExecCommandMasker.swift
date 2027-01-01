@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -71,6 +71,8 @@ public enum ExecCommandMasker {
     public static func isSensitiveFlagName(_ rawName: String) -> Bool {
         let name = rawName.lowercased()
         if namesSettingNotSecret(name) { return false }
+        // `sysadminctl -resetPasswordFor 利用者`: うしろは利用者の名前。
+        if name == "resetpasswordfor" { return false }
         if name.hasSuffix("stdin") || name.hasPrefix("no-") || name.hasSuffix("-file") || name.hasSuffix("-path") { return false }
         if name == "pass" || name == "auth" || name == "passin" || name == "passout" || name == "pwd" { return true }
         return sensitiveWords.contains { name.contains($0) }
@@ -96,6 +98,89 @@ public enum ExecCommandMasker {
         if spacedPasswordCommands.contains(cmd) { return .attachedOrSpaced }
         if loginCommands.contains(cmd), args.contains("login") { return .attachedOrSpaced }
         return .none
+    }
+
+    /// 次の引数がパスワードになるオプション(プログラムごと)。値を続けて書く形(`-pVALUE`)もある。
+    private static let passwordOptions: [String: Set<String>] = {
+        var t: [String: Set<String>] = ["dscl": ["-P"], "dseditgroup": ["-P"], "dsenableroot": ["-p", "-r"], "redis-cli": ["-a"], "ldappasswd": ["-w", "-a", "-s"]]
+        for c in ["useradd", "usermod", "groupadd", "groupmod"] { t[c] = ["-p"] }
+        for c in ["ldapsearch", "ldapadd", "ldapmodify", "ldapdelete", "ldapwhoami", "ldapmodrdn", "ldapcompare"] { t[c] = ["-w"] }
+        return t
+    }()
+    /// `security` は、オプションの意味がサブコマンドで変わる。
+    private static let keychainPasswordOptions: [String: Set<String>] = [
+        "unlock-keychain": ["-p"], "create-keychain": ["-p"], "set-keychain-password": ["-o", "-p"], "set-key-partition-list": ["-k"],
+        "set-generic-password-partition-list": ["-k"], "set-internet-password-partition-list": ["-k"],
+        "add-generic-password": ["-w"], "add-internet-password": ["-w"], "import": ["-P"], "export": ["-P"],
+    ]
+
+    /// オプションの名前からは分からない、パスワードの場所(`dscl . -passwd 利用者 値` など)。
+    /// `secret` は伏せる引数の番号と、頭に残す文字数。`plain` は、名前はパスワードらしいが次の引数が値ではないオプションの番号。
+    private static func knownSecrets(_ args: ArraySlice<String>) -> (secret: [Int: Int], plain: Set<Int>) {
+        var secret: [Int: Int] = [:], plain: Set<Int> = []
+        guard let first = args.first else { return (secret, plain) }
+        let cmd = baseName(first), start = args.startIndex, end = args.endIndex
+        func hide(from i: Int) { if i < end { for k in i..<end { secret[k] = 0 } } }
+        func at(_ i: Int) -> String { i < end ? args[i] : "" }
+        func word(_ i: Int) -> String { String(at(i).drop(while: { $0 == "-" })).lowercased() }
+        func hideValues(of options: Set<String>) {
+            var i = start + 1
+            while i < end {
+                if options.contains(args[i]) { if i + 1 < end { secret[i + 1] = 0 }; i += 2; continue }
+                if !args[i].hasPrefix("--"), args[i].count > 2, options.contains(String(args[i].prefix(2))) { secret[i] = 2 }
+                i += 1
+            }
+        }
+        /// オプションとその値を除いた引数の番号。
+        func positionals(from: Int, valued: Set<String>) -> [Int] {
+            var out: [Int] = [], i = from
+            while i < end {
+                if valued.contains(args[i]) { i += 2; continue }
+                if !args[i].hasPrefix("-") { out.append(i) }
+                i += 1
+            }
+            return out
+        }
+        if let options = passwordOptions[cmd] { hideValues(of: options) }
+        switch cmd {
+        case "dscl":
+            var i = start + 1
+            while i < end, args[i].hasPrefix("-") { i += ["-u", "-P", "-f"].contains(args[i]) ? 2 : 1 }
+            // データの場所、操作、対象の順。
+            let op = i + 1
+            switch word(op) {
+            case "passwd": plain.insert(op); hide(from: op + 2)
+            case "auth", "authonly": plain.insert(op); hide(from: op + 2)
+            case "create", "append", "merge", "change", "changei", "delete":
+                let key = word(op + 2)
+                if isSensitiveFlagName(key) || key == "shadowhashdata" { hide(from: op + 3) }
+            default: break
+            }
+        case "security":
+            if let sub = args.dropFirst().first(where: { !$0.hasPrefix("-") }), let options = keychainPasswordOptions[sub] { hideValues(of: options) }
+        case "networksetup":
+            let op = word(start + 1)
+            if op == "setairportnetwork" { hide(from: start + 4) }
+            else if op == "addpreferredwirelessnetworkatindex" { hide(from: start + 6) }
+            else if op.hasPrefix("set"), op.hasSuffix("proxy") { hide(from: start + 7) }
+        case "nmcli":
+            var i = start + 1
+            while i + 1 < end {
+                let k = args[i].lowercased()
+                if ["password", "psk", "private-key", "wep-key0", "wep-key1", "wep-key2", "wep-key3"].contains(where: { k == $0 || k.hasSuffix("." + $0) || k.hasSuffix("-" + $0) }) {
+                    secret[i + 1] = 0; i += 2
+                } else { i += 1 }
+            }
+        case "htpasswd":
+            let words = positionals(from: start + 1, valued: ["-C", "-r"])
+            if args.dropFirst().contains(where: { $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("b") }), words.count >= 2 { secret[words[words.count - 1]] = 0 }
+        case "openssl" where word(start + 1) == "passwd":
+            for i in positionals(from: start + 2, valued: ["-salt", "-in", "-rand", "-writerand", "-provider", "-provider-path"]) { secret[i] = 0 }
+        case "mkpasswd":
+            for i in positionals(from: start + 1, valued: ["-m", "-S", "-R", "-P", "-l", "-d", "-c", "-C"]) { secret[i] = 0 }
+        default: break
+        }
+        return (secret, plain)
     }
 
     private static func baseName(_ s: String) -> String { (s as NSString).lastPathComponent.lowercased() }
@@ -276,6 +361,7 @@ public enum ExecCommandMasker {
         var pending = Pending.none
         let effective = effectiveCommand(args, allowAssignments: allowAssignments)
         let shortMode = shortPasswordMode(args: args[effective.index...])
+        let known = knownSecrets(args[effective.index...])
         for (index, arg) in args.enumerated() {
             switch pending {
             case .full:
@@ -292,6 +378,14 @@ public enum ExecCommandMasker {
                 continue
             case .none:
                 break
+            }
+            if let keep = known.secret[index] {
+                out.append(String(arg.prefix(keep)) + marker)
+                continue
+            }
+            if known.plain.contains(index) {
+                out.append(arg)
+                continue
             }
             if index == effective.shellString {
                 out.append(maskShellString(arg, marker: marker, text: text))
@@ -340,6 +434,7 @@ public enum ExecCommandMasker {
     /// masked scheme word.
     private static let structuralRules: [(NSRegularExpression, String)] = [
         ("://[^/\\s:@]+:[^@\\s/]+@", "://%M@"),
+        ("(\\bdscl\\s[^\\n;&|]{0,200}?-passwd\\s+[^\\s;&|]+\\s+)([^\\n;&|]*[^\\s;&|])", "$1%M"),
         ("\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}", "$1 %M"),
         ("([A-Za-z0-9_.-]{0,40}(?:token|secret|passw(?:or)?d|api[_-]?key|credential|passphrase|private[_-]?key|authorization)[A-Za-z0-9_.-]{0,40}\\s*[=:]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s\"'&|;]+)", "$1%M"),
         // `DB_PASS=`, `MYSQL_PWD=`, `pass=`: `pass`/`pwd` as a whole name segment (not `bypass=`).

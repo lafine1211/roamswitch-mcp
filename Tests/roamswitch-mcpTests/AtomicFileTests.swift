@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -125,5 +125,27 @@ final class AtomicFileTests: XCTestCase {
         group.wait()
         XCTAssertEqual(try String(contentsOfFile: p, encoding: .utf8), "40")
         XCTAssertEqual(try mode(p + ".lock"), 0o600)
+    }
+
+    /// 止める、通信を止める、の途中では書き込みの完了を待たず、抜けるときに待つ。書いた内容はすぐに読める。
+    func testWritesInsideAContainmentAreReadableAtOnceAndFlushedAfterIt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("flush-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("state").path
+        let closed: Int32 = -1
+        XCTAssertNotEqual(DiskFlush.now(closed, path: path), 0, "ふだんは、その場で待つ")
+        try DiskFlush.after {
+            XCTAssertEqual(DiskFlush.now(closed, path: path), 0, "途中では待たない")
+            try AtomicFile.write("x", toPath: path)
+            XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "x")
+            DiskFlush.after {}
+            XCTAssertEqual(DiskFlush.now(closed, path: path), 0, "中の呼び出しが終わっても、外側が終わるまで待たない")
+        }
+        XCTAssertNotEqual(DiskFlush.now(closed, path: path), 0)
+        // 失敗して抜けても、元に戻る。
+        struct Stop: Error {}
+        XCTAssertThrowsError(try DiskFlush.after { throw Stop() })
+        XCTAssertNotEqual(DiskFlush.now(closed, path: path), 0)
     }
 }

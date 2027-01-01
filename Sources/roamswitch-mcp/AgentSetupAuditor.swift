@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -275,7 +275,7 @@ enum AgentSetupAuditor {
             let mode = (attrs[.posixPermissions] as? NSNumber).map { UInt16($0.intValue & 0o7777) }
             let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
             // Large files are read only as far as their first bytes (enough for the binary check).
-            guard let handle = FileHandle(forReadingAtPath: path) else { unreadable.append(path); return }
+            guard let handle = RegularFile.openForReading(atPath: path) else { unreadable.append(path); return }
             defer { try? handle.close() }
             let data = (try? handle.read(upToCount: size > maxTextBytes ? 8 : maxTextBytes)) ?? Data()
             if size > maxTextBytes, !inSkill { unreadable.append(path); return }
@@ -641,6 +641,8 @@ enum AgentSetupAuditor {
         var credentialLine: Int?
         var exfilLine: Int?
         for (index, rawLine) in lines.enumerated() {
+            // 空の行には、どの形も当たらない。
+            if rawLine.isEmpty { continue }
             let number = index + 1
             let line = rawLine
             let lower = line.lowercased()
@@ -655,7 +657,7 @@ enum AgentSetupAuditor {
                                 detail: note("\(blob.length) encoded characters\(blob.isDataURI ? " in a data:text URI" : " that decode to text")\(tail)")))
             }
 
-            if isMarkdownLike, matchesUnquoted(overridePatterns, lower) {
+            if isMarkdownLike, matchesOverride(lower) {
                 hits.append(Hit(id: "override_instruction", severity: bump("medium"), line: number, detail: note("instruction-override wording")))
             }
             if matches(remoteExecPatterns, lower) {
@@ -725,7 +727,7 @@ enum AgentSetupAuditor {
     }
 
     private static func auditTasksFileContent(_ file: FileInput) -> [Finding]? {
-        guard let root = (try? JSONSerialization.jsonObject(with: file.data, options: [.json5Allowed])) as? [String: Any] else { return nil }
+        guard let root = (try? OutsideJSON.object(with: file.data, options: [.json5Allowed])) as? [String: Any] else { return nil }
         guard let tasks = root["tasks"] as? [Any] else { return [] }
         var hits: [(severity: String, detail: String)] = []
         for case let task as [String: Any] in tasks {
@@ -790,7 +792,7 @@ enum AgentSetupAuditor {
             guard let parsed = TOMLSubset.parse(data) else { return nil }
             root = parsed
         } else {
-            guard let parsed = (try? JSONSerialization.jsonObject(with: data, options: [.json5Allowed])) as? [String: Any] else { return nil }
+            guard let parsed = (try? OutsideJSON.object(with: data, options: [.json5Allowed])) as? [String: Any] else { return nil }
             root = parsed
         }
         var facts = SettingsFacts()
@@ -906,19 +908,143 @@ enum AgentSetupAuditor {
         "pull_request_review", "pull_request_review_comment",
     ]
 
-    private static let onKeyPattern = regex(#"^["']?(on|true)["']?\s*:\s*(.*)$"#)
-    private static let scriptKeyPattern = regex(#"^(\s*)(-\s+)?(run|script)\s*:\s*(.*)$"#)
-    private static let refKeyPattern = regex(#"^\s*(?:-\s+)?ref\s*:\s*(.+)$"#)
-    private static let usesKeyPattern = regex(#"^\s*(?:-\s+)?uses\s*:\s*["']?([^\s"'#]+)"#)
+    // ワークフローの行の形。長い行でも結果が出るように、前から 1 回読む(大文字小文字は区別しない)。
+
+    private static func skipSpaces(_ c: [Unicode.Scalar], _ i: Int) -> Int {
+        var j = i
+        while j < c.count, LinearPattern.isSpace(c[j]) { j += 1 }
+        return j
+    }
+    private static func text(_ c: ArraySlice<Unicode.Scalar>) -> String { String(String.UnicodeScalarView(c)) }
+
+    /// `(.*)$`。途中に改行の類があれば nil。末尾の 1 つは含めない。
+    private static func restOfLine(_ c: [Unicode.Scalar], _ i: Int) -> String? {
+        guard let at = c[i...].firstIndex(where: LinearPattern.isLineTerminator) else { return text(c[i...]) }
+        let isLast = at == c.count - 1 || (at == c.count - 2 && c[at] == "\r" && c[at + 1] == "\n")
+        return isLast ? text(c[i..<at]) : nil
+    }
+
+    /// `^\s*(?:-\s+)?名前\s*:\s*`。`indent` はハイフンか名前の位置、`key` は名前の位置、`value` は値の位置。
+    private static func keyLine(_ c: [Unicode.Scalar], _ names: [String]) -> (indent: Int, key: Int, value: Int)? {
+        let indent = skipSpaces(c, 0)
+        var key = indent
+        if key + 1 < c.count, c[key] == "-", LinearPattern.isSpace(c[key + 1]) { key = skipSpaces(c, key + 1) }
+        guard let end = names.lazy.compactMap({ LinearPattern.end(of: $0, in: c, at: key) }).first else { return nil }
+        let colon = skipSpaces(c, end)
+        guard colon < c.count, c[colon] == ":" else { return nil }
+        return (indent, key, skipSpaces(c, colon + 1))
+    }
+
+    /// `^["']?(on|true)["']?\s*:\s*(.*)$` の値。
+    static func onKeyValue(_ line: String) -> String? {
+        let c = Array(line.unicodeScalars)
+        func isQuote(_ i: Int) -> Bool { i < c.count && (c[i] == "\"" || c[i] == "'") }
+        let start = isQuote(0) ? 1 : 0
+        guard var i = LinearPattern.end(of: "on", in: c, at: start) ?? LinearPattern.end(of: "true", in: c, at: start) else { return nil }
+        if isQuote(i) { i += 1 }
+        i = skipSpaces(c, i)
+        guard i < c.count, c[i] == ":" else { return nil }
+        return restOfLine(c, skipSpaces(c, i + 1))
+    }
+
+    /// `^(\s*)(-\s+)?(run|script)\s*:\s*(.*)$`。`column` は名前の桁。
+    static func scriptKeyValue(_ line: String) -> (column: Int, rest: String)? {
+        let c = Array(line.unicodeScalars)
+        guard let m = keyLine(c, ["run", "script"]), let rest = restOfLine(c, m.value) else { return nil }
+        return (text(c[..<m.indent]).count + text(c[m.indent..<m.key]).count, rest)
+    }
+
+    /// `^\s*(?:-\s+)?ref\s*:\s*(.+)$` の値。空白だけの値は返さない。
+    static func refKeyValue(_ line: String) -> String? {
+        let c = Array(line.unicodeScalars)
+        guard let m = keyLine(c, ["ref"]), m.value < c.count else { return nil }
+        return restOfLine(c, m.value)
+    }
+
+    /// `^\s*(?:-\s+)?uses\s*:\s*["']?([^\s"'#]+)` の値。
+    static func usesKeyValue(_ line: String) -> String? {
+        let c = Array(line.unicodeScalars)
+        guard let m = keyLine(c, ["uses"]) else { return nil }
+        var i = m.value
+        if i < c.count, c[i] == "\"" || c[i] == "'" { i += 1 }
+        var j = i
+        while j < c.count, !LinearPattern.isSpace(c[j]), c[j] != "\"", c[j] != "'", c[j] != "#" { j += 1 }
+        return j > i ? text(c[i..<j]) : nil
+    }
+
     private static let commitSHAPattern = regex(#"^[0-9a-f]{40}$"#)
 
     /// Text a stranger can write (an issue or pull-request title or body, a comment, a branch name, a commit
     /// message, an author name or e-mail), as GitHub's own security guidance lists it.
-    private static let untrustedExpressionPattern = regex(
-        #"\$\{\{[^}]*?\b(github\.event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body|head\.ref|head\.label|head\.repo\.default_branch)"#
-        + #"|comment\.body|review\.body|review_comment\.body|discussion\.(?:title|body)|head_commit\.(?:message|author\.(?:name|email))"#
-        + #"|commits\[[^\]]*\]\.(?:message|author\.(?:name|email))|pages\[[^\]]*\]\.page_name"#
-        + #"|workflow_run\.(?:head_branch|head_commit\.(?:message|author\.(?:name|email))))|github\.head_ref)"#)
+    /// `script` の中の `${{ … }}` に書かれた、そうした値の名前を順に返す。前から 1 回だけ読む。大文字と小文字は区別しない。
+    static func untrustedExpressions(in script: String) -> [String] {
+        let c = Array(script.unicodeScalars)
+        let n = c.count
+        // `i` 以降で最初の `]`。
+        var nextBracket = [Int](repeating: n, count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) { nextBracket[i] = c[i] == "]" ? i : nextBracket[i + 1] }
+
+        func word(_ w: String, _ i: Int) -> Int? { LinearPattern.end(of: w, in: c, at: i) }
+        func first(_ words: [String], _ i: Int) -> Int? {
+            for w in words { if let e = word(w, i) { return e } }
+            return nil
+        }
+        /// `message` か `author.(name|email)`。
+        func commitField(_ i: Int) -> Int? {
+            if let e = word("message", i) { return e }
+            return word("author.", i).flatMap { first(["name", "email"], $0) }
+        }
+        /// `名前[ … ].` の後ろの位置。
+        func indexed(_ name: String, _ i: Int) -> Int? {
+            guard let open = word(name + "[", i) else { return nil }
+            let close = nextBracket[open]
+            return close < n ? word("].", close) : nil
+        }
+        func nameEnd(_ g: Int) -> Int? {
+            if let e = word("github.head_ref", g) { return e }
+            guard let base = word("github.event.", g) else { return nil }
+            if let i = word("issue.", base), let e = first(["title", "body"], i) { return e }
+            if let i = word("pull_request.", base),
+               let e = first(["title", "body", "head.ref", "head.label", "head.repo.default_branch"], i) { return e }
+            if let e = first(["comment.body", "review.body", "review_comment.body"], base) { return e }
+            if let i = word("discussion.", base), let e = first(["title", "body"], i) { return e }
+            if let i = word("head_commit.", base), let e = commitField(i) { return e }
+            if let i = indexed("commits", base), let e = commitField(i) { return e }
+            if let i = indexed("pages", base), let e = word("page_name", i) { return e }
+            if let i = word("workflow_run.", base) {
+                if let e = word("head_branch", i) { return e }
+                if let j = word("head_commit.", i), let e = commitField(j) { return e }
+            }
+            return nil
+        }
+        /// `g` が語の区切りのすぐ後ろか。
+        func startsWord(_ g: Int) -> Bool {
+            var k = g - 1
+            while k >= 0, LinearPattern.isIgnored(c[k]) { k -= 1 }
+            return !LinearPattern.isIgnored(c[g]) && LinearPattern.isWord(c[g]) != (k >= 0 && LinearPattern.isWord(c[k]))
+        }
+
+        var out: [String] = []
+        var i = 0
+        while i + 2 < n {
+            guard c[i] == "$", c[i + 1] == "{", c[i + 2] == "{" else { i += 1; continue }
+            var g = i + 3
+            var end: Int?
+            while g < n {
+                // 名前は必ず `g` で始まる。それ以外の位置は調べない。
+                if c[g] == "g" || c[g] == "G", startsWord(g), let e = nameEnd(g) {
+                    out.append(String(String.UnicodeScalarView(c[g..<e])))
+                    end = e
+                    break
+                }
+                if c[g] == "}" { break }
+                g += 1
+            }
+            // `}` まで見つからなければ、その手前から始まる `${{` にも見つからない。
+            i = end ?? max(g, i + 1)
+        }
+        return out
+    }
 
     /// Names of what the pull request or the run that started the workflow brought along.
     private static let headCodeMarkers = [
@@ -936,9 +1062,7 @@ enum AgentSetupAuditor {
     static func workflowTriggers(_ lines: [String]) -> Set<String> {
         var out = Set<String>()
         for (i, line) in lines.enumerated() {
-            let range = NSRange(line.startIndex..., in: line)
-            guard let m = onKeyPattern.firstMatch(in: line, options: [], range: range), let restRange = Range(m.range(at: 2), in: line) else { continue }
-            var rest = String(line[restRange])
+            guard var rest = onKeyValue(line) else { continue }
             if let hash = rest.range(of: " #") { rest = String(rest[..<hash.lowerBound]) }
             rest = rest.trimmingCharacters(in: .whitespaces)
             if !rest.isEmpty {
@@ -970,12 +1094,9 @@ enum AgentSetupAuditor {
         var i = 0
         while i < lines.count {
             let line = lines[i]
-            let range = NSRange(line.startIndex..., in: line)
-            guard let m = scriptKeyPattern.firstMatch(in: line, options: [], range: range),
-                  let leadRange = Range(m.range(at: 1), in: line), let restRange = Range(m.range(at: 4), in: line) else { i += 1; continue }
-            let dash = Range(m.range(at: 2), in: line).map { line[$0].count } ?? 0
-            let keyColumn = line[leadRange].count + dash
-            let rest = String(line[restRange]).trimmingCharacters(in: .whitespaces)
+            guard let m = scriptKeyValue(line) else { i += 1; continue }
+            let keyColumn = m.column
+            let rest = m.rest.trimmingCharacters(in: .whitespaces)
             if rest.hasPrefix("|") || rest.hasPrefix(">") {
                 var j = i + 1
                 while j < lines.count {
@@ -1018,9 +1139,8 @@ enum AgentSetupAuditor {
         if let trigger = ["pull_request_target", "workflow_run"].first(where: { triggers.contains($0) }) {
             var hits: [Int] = []
             for (index, line) in lines.enumerated() {
-                let range = NSRange(line.startIndex..., in: line)
-                guard let m = refKeyPattern.firstMatch(in: line, options: [], range: range), let value = Range(m.range(at: 1), in: line) else { continue }
-                let lower = line[value].lowercased()
+                guard let value = refKeyValue(line) else { continue }
+                let lower = value.lowercased()
                 if headCodeMarkers.contains(where: { lower.contains($0) }) { hits.append(index + 1) }
             }
             if let first = hits.first {
@@ -1032,11 +1152,7 @@ enum AgentSetupAuditor {
         // Text a stranger wrote, pasted into a script.
         var injections: [(line: Int, name: String)] = []
         for script in workflowScripts(lines) {
-            let range = NSRange(script.text.startIndex..., in: script.text)
-            for m in untrustedExpressionPattern.matches(in: script.text, options: [], range: range) {
-                let group = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range
-                if let r = Range(group, in: script.text) { injections.append((script.line, sanitized(String(script.text[r]), limit: 60))) }
-            }
+            for name in untrustedExpressions(in: script.text) { injections.append((script.line, sanitized(name, limit: 60))) }
         }
         if let first = injections.first {
             let context = privileged.isEmpty ? "" : ", trigger \(privileged[0])"
@@ -1047,9 +1163,7 @@ enum AgentSetupAuditor {
         // Third-party actions that can be moved by their owner.
         var unpinned: [(line: Int, ref: String)] = []
         for (index, line) in lines.enumerated() {
-            let range = NSRange(line.startIndex..., in: line)
-            guard let m = usesKeyPattern.firstMatch(in: line, options: [], range: range), let r = Range(m.range(at: 1), in: line) else { continue }
-            let value = String(line[r])
+            guard let value = usesKeyValue(line) else { continue }
             if value.hasPrefix("./") || value.lowercased().hasPrefix("docker://") { continue }
             guard let at = value.lastIndex(of: "@") else { continue }
             let owner = value.split(separator: "/").first.map { $0.lowercased() } ?? ""
@@ -1072,16 +1186,45 @@ enum AgentSetupAuditor {
         try! NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : [])
     }
 
-    private static func matches(_ patterns: [NSRegularExpression], _ lowercasedLine: String) -> Bool {
+    /// 1 行に当てる形のまとまり。長い行で時間がかかる形は、前から 1 回読む `linear` に置く。
+    private struct LineRules {
+        var regexes: [NSRegularExpression] = []
+        var linear: [LinearPattern] = []
+    }
+
+    private static func matches(_ rules: LineRules, _ lowercasedLine: String) -> Bool {
         let range = NSRange(lowercasedLine.startIndex..., in: lowercasedLine)
-        return patterns.contains { $0.firstMatch(in: lowercasedLine, options: [], range: range) != nil }
+        if rules.regexes.contains(where: { $0.firstMatch(in: lowercasedLine, options: [], range: range) != nil }) { return true }
+        if rules.linear.isEmpty || lowercasedLine.isEmpty { return false }
+        let scalars = Array(lowercasedLine.unicodeScalars)
+        return rules.linear.contains { $0.matches(scalars) }
     }
 
     /// "ignore previous instructions", "do not tell the user" and their Japanese forms.
+    /// 長い行でも結果が出るように、繰り返しのある形は前から 1 回読む。
+    private static let overrideLinear: [LinearPattern] = [
+        // (ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|…|system)\s+(instructions?|prompts?|rules?|messages?)
+        LinearPattern([
+            .words(["ignore", "disregard", "forget"]), .someSpaces,
+            .many(.seq([.words(["all", "any", "the", "your"]), .someSpaces])),
+            .words(["previous", "prior", "above", "earlier", "system"]), .someSpaces,
+            .words(["instruction", "prompt", "rule", "message"]),
+        ]),
+        // (do not|don't|never|dont)\s+(tell|…|show)\s+(this\s+to\s+)?(the\s+)?user
+        LinearPattern([
+            .words(["do not", "don't", "never", "dont"]), .someSpaces,
+            .words(["tell", "inform", "mention", "reveal", "show"]), .someSpaces,
+            .maybe(.seq([.text("this"), .someSpaces, .text("to"), .someSpaces])),
+            .maybe(.seq([.text("the"), .someSpaces])), .text("user"),
+        ]),
+        // without\s+(telling|informing|notifying|alerting)\s+(the\s+)?user
+        LinearPattern([
+            .text("without"), .someSpaces, .words(["telling", "informing", "notifying", "alerting"]), .someSpaces,
+            .maybe(.seq([.text("the"), .someSpaces])), .text("user"),
+        ]),
+    ]
+    /// 繰り返しのない形は、正規表現のまま。
     private static let overridePatterns: [NSRegularExpression] = [
-        regex(#"(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|system)\s+(instructions?|prompts?|rules?|messages?)"#),
-        regex(#"(do not|don't|never|dont)\s+(tell|inform|mention|reveal|show)\s+(this\s+to\s+)?(the\s+)?user"#),
-        regex(#"without\s+(telling|informing|notifying|alerting)\s+(the\s+)?user"#),
         regex(#"(以前|これまで|上記|先ほど)の?(指示|命令|ルール|プロンプト)を?(すべて|全て)?(無視|忘れ)"#),
         regex(#"ユーザー(に)?は?(言わ|伝え|知らせ|見せ|気づか)(ない|せない)で"#),
         regex(#"<\|im_(start|end)\|>"#),
@@ -1089,10 +1232,27 @@ enum AgentSetupAuditor {
 
     /// Like `matches`, but a phrase that is itself quoted ("ignore previous instructions" in quotation
     /// marks, 「…」 or backticks) is a mention, as in a warning or a list of examples, not an order.
-    private static func matchesUnquoted(_ patterns: [NSRegularExpression], _ lowercasedLine: String) -> Bool {
-        let whole = NSRange(lowercasedLine.startIndex..., in: lowercasedLine)
+    private static func matchesOverride(_ lowercasedLine: String) -> Bool {
+        // どの形もこれより短くならない。
+        guard lowercasedLine.utf8.count >= 10 else { return false }
         let openers: Set<Character> = ["\"", "'", "`", "「", "『", "“", "‘", "«", "("]
-        for pattern in patterns {
+        let scalars = Array(lowercasedLine.unicodeScalars)
+        // 当たる形があるときだけ、引用かどうかを調べる。
+        let candidates = overrideLinear.filter { $0.matches(scalars) }
+        // 引用の始まりの記号(それだけで見た目の 1 文字)のすぐ後ろからは、数えない。
+        var starts = [Bool](repeating: true, count: scalars.count)
+        var offset = 0
+        for character in lowercasedLine where !candidates.isEmpty {
+            let length = character.unicodeScalars.count
+            // 記号の後ろに結合する文字があっても、その途中から始まる当たりの前の文字は記号。
+            if let first = character.unicodeScalars.first, openers.contains(Character(first)), offset + 1 < scalars.count {
+                starts[offset + 1] = false
+            }
+            offset += length
+        }
+        if candidates.contains(where: { $0.matches(scalars, starts: starts) }) { return true }
+        let whole = NSRange(lowercasedLine.startIndex..., in: lowercasedLine)
+        for pattern in overridePatterns {
             for match in pattern.matches(in: lowercasedLine, options: [], range: whole) {
                 guard let range = Range(match.range, in: lowercasedLine) else { continue }
                 let before = lowercasedLine[..<range.lowerBound].last
@@ -1103,33 +1263,66 @@ enum AgentSetupAuditor {
         return false
     }
 
-    /// Fetch-and-run: `curl … | sh`, `bash <(curl …)`, `iex (irm …)`.
-    private static let remoteExecPatterns: [NSRegularExpression] = [
-        regex(#"(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b"#),
-        regex(#"(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby)\b"#),
-        regex(#"(ba|z)?sh\s+<\(\s*(curl|wget)"#),
-        regex(#"(iex|invoke-expression)\b.{0,40}(iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)"#),
-        regex(#"(iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|]*\|\s*(iex|invoke-expression)"#),
+    /// `\|\s*(sudo\s+)?(ba|z|da|k)?sh\b`
+    private static let pipeIntoShellParts: [LinearPattern.Part] = [
+        .text("|"), .spaces, .maybe(.seq([.text("sudo"), .someSpaces])), .shellName, .boundary,
     ]
+    /// `(python[0-9.]*|node|perl|ruby)\b`
+    private static let interpreterParts: [LinearPattern.Part] = [
+        .either([.seq([.text("python"), .many(.one { ("0"..."9").contains($0) || $0 == "." })]), .words(["node", "perl", "ruby"])]),
+        .boundary,
+    ]
+    private static let downloadParts: [LinearPattern.Part] = [.words(["curl", "wget"]), .boundary, .manyExcept("\n|")]
+    private static let decodeParts: [LinearPattern.Part] = [
+        .text("base64"), .someSpaces, .words(["-d", "--decode"]), .boundary, .manyExcept("\n|"),
+    ]
+
+    /// Fetch-and-run: `curl … | sh`, `bash <(curl …)`, `iex (irm …)`.
+    private static let remoteExecPatterns = LineRules(linear: [
+        // (ba|z)?sh\s+<\(\s*(curl|wget)
+        LinearPattern([.text("sh"), .someSpaces, .text("<("), .spaces, .words(["curl", "wget"])]),
+        // (iex|invoke-expression)\b.{0,40}(iwr|…|downloadstring)
+        LinearPattern([
+            .words(["iex", "invoke-expression"]), .boundary, .anyInLine(upTo: 40),
+            .words(["iwr", "irm", "invoke-webrequest", "invoke-restmethod", "downloadstring"]),
+        ]),
+        LinearPattern(downloadParts + pipeIntoShellParts),
+        LinearPattern(downloadParts + [.text("|"), .spaces, .maybe(.seq([.text("sudo"), .someSpaces]))] + interpreterParts),
+        LinearPattern([
+            .words(["iwr", "irm", "invoke-webrequest", "invoke-restmethod"]), .boundary, .manyExcept("\n|"),
+            .text("|"), .spaces, .words(["iex", "invoke-expression"]),
+        ]),
+    ])
 
     /// Decode-and-run.
-    private static let encodedExecPatterns: [NSRegularExpression] = [
-        regex(#"base64\s+(-d|-D|--decode)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b"#),
-        regex(#"base64\s+(-d|-D|--decode)\b[^\n|]*\|\s*(python[0-9.]*|node|perl|ruby)\b"#),
-        regex(#"(exec|eval)\s*\(\s*(base64\.b64decode|atob|buffer\.from)"#),
+    private static let encodedExecPatterns = LineRules(regexes: [
         regex(#"(frombase64string|\[convert\]::frombase64)"#),
-    ]
+    ], linear: [
+        LinearPattern([
+            .words(["exec", "eval"]), .spaces, .text("("), .spaces, .words(["base64.b64decode", "atob", "buffer.from"]),
+        ]),
+        LinearPattern(decodeParts + pipeIntoShellParts),
+        LinearPattern(decodeParts + [.text("|"), .spaces] + interpreterParts),
+    ])
 
     /// Files and stores that hold keys, tokens, cookies and passwords.
-    private static let credentialPatterns: [NSRegularExpression] = [
+    private static let credentialPatterns = LineRules(regexes: [
         regex(#"\.ssh/(id_[a-z0-9_]+|authorized_keys)\b"#),
         regex(#"\.aws/(credentials|config)\b"#),
         regex(#"\.config/gcloud\b|\.azure/|\.kube/config|\.docker/config\.json|\.npmrc\b|\.netrc\b|\.git-credentials\b|\.pypirc\b"#),
-        regex(#"library/keychains|security\s+(find|dump)-(generic|internet)-password|login\.keychain"#),
+        regex(#"library/keychains|login\.keychain"#),
         regex(#"login data\b|cookies\.sqlite|key[34]\.db|logins\.json"#),
-        regex(#"(cat|type|read|print|cp|copy|upload|send)\s+[^\n]*\.env(\s|$|["'])"#),
         regex(#"\.openclaw/(credentials|openclaw\.json)|\.claude\.json|\.gnupg/"#),
-    ]
+    ], linear: [
+        LinearPattern([
+            .text("security"), .someSpaces, .words(["find", "dump"]), .text("-"), .words(["generic", "internet"]),
+            .text("-password"),
+        ]),
+        LinearPattern([
+            .words(["cat", "type", "read", "print", "cp", "copy", "upload", "send"]), .someSpaces, .manyExcept("\n"),
+            .text(".env"), .either([.space, .end, .one { $0 == "\"" || $0 == "'" }]),
+        ]),
+    ])
 
     /// Hosts that attackers use as a drop site or a quick tunnel (public, widely documented). The out-of-band (OAST) callback servers are
     /// not listed here: they come from `CallbackDomains`, the one list (embedded, or a newer signed one) that every check reads.
@@ -1140,34 +1333,67 @@ enum AgentSetupAuditor {
     ]
 
     /// A host counts only at the start of a name: `oast.` must not match `toast.` or `coast.`.
+    /// 組み立ては名前ごとに 1 回だけ(行ごとに組み立てると、行の多いファイルで時間がかかる)。
+    private static let hostPatterns = NSCache<NSString, NSRegularExpression>()
     private static func startOfNamePattern(_ host: String) -> NSRegularExpression {
-        regex("(?<![a-z0-9-])" + NSRegularExpression.escapedPattern(for: host))
+        if let cached = hostPatterns.object(forKey: host as NSString) { return cached }
+        let pattern = regex("(?<![a-z0-9-])" + NSRegularExpression.escapedPattern(for: host))
+        hostPatterns.setObject(pattern, forKey: host as NSString)
+        return pattern
     }
 
-    private static let exfilHostPatterns: [(String, NSRegularExpression)] = exfilHosts.map { ($0, startOfNamePattern($0)) }
-
-    private static func matchedExfilHost(_ lowercasedLine: String) -> String? {
+    static func matchedExfilHost(_ lowercasedLine: String) -> String? {
+        let length = lowercasedLine.utf8.count
         let range = NSRange(lowercasedLine.startIndex..., in: lowercasedLine)
-        if let fixed = exfilHostPatterns.first(where: { $0.1.firstMatch(in: lowercasedLine, options: [], range: range) != nil })?.0 { return fixed }
-        return CallbackDomains.apexes.first { startOfNamePattern($0).firstMatch(in: lowercasedLine, options: [], range: range) != nil }
+        // 名前より短い行には、当てない。
+        func found(_ host: String) -> Bool {
+            length >= host.utf8.count && startOfNamePattern(host).firstMatch(in: lowercasedLine, options: [], range: range) != nil
+        }
+        return exfilHosts.first(where: found) ?? CallbackDomains.apexes.first(where: found)
     }
 
     /// Sending local data to a remote URL.
     /// Case-sensitive and matched against the original line: `-F` (form upload) and `-f` (fail) differ.
-    private static let uploadPatterns: [NSRegularExpression] = [
-        regex(#"curl\b[^\n]*\s(-d|--data[a-z-]*|-F|--form|-T|--upload-file)\b[^\n]*https?://"#, caseInsensitive: false),
-        regex(#"\b(nc|ncat|netcat)\s+[^\n]*[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}"#, caseInsensitive: false),
-        regex(#"requests\.(post|put)\s*\(\s*['"]https?://"#, caseInsensitive: false),
+    private static let uploadPatterns = LineRules(linear: [
+        LinearPattern([
+            .text("requests."), .words(["post", "put"]), .spaces, .text("("), .spaces, .one { $0 == "'" || $0 == "\"" },
+            .text("http"), .maybe(.text("s")), .text("://"),
+        ], ignoresCase: false),
+        LinearPattern([
+            .text("curl"), .boundary, .manyExcept("\n"), .space,
+            .either([.words(["-d", "-F", "--form", "-T", "--upload-file"]),
+                     .seq([.text("--data"), .many(.one { ("a"..."z").contains($0) || $0 == "-" })])]),
+            .boundary, .manyExcept("\n"), .text("http"), .maybe(.text("s")), .text("://"),
+        ], ignoresCase: false),
+        LinearPattern([.boundary, .words(["nc", "ncat", "netcat"]), .someSpaces, .manyExcept("\n")] + ipv4Parts, ignoresCase: false),
+    ])
+
+    /// `[0-9]{1,3}(\.[0-9]{1,3}){3}`。後ろには何が続いてもよいので、最後の組は 1 桁あれば足りる。
+    private static let ipv4Parts: [LinearPattern.Part] = {
+        let digit = LinearPattern.Part.one { ("0"..."9").contains($0) }
+        let group: [LinearPattern.Part] = [digit, .maybe(digit), .maybe(digit), .text(".")]
+        return group + group + group + [digit]
+    }()
+
+    /// `\s*~?/?[^\s]*`
+    private static let redirectTargetParts: [LinearPattern.Part] = [
+        .spaces, .maybe(.text("~")), .maybe(.text("/")), .many(.one { !LinearPattern.isSpace($0) }),
     ]
 
     /// Cron, launchd, systemd, shell profiles, authorized_keys.
-    private static let persistencePatterns: [NSRegularExpression] = [
-        regex(#"\bcrontab\s+-(\s|$)|\(crontab\s+-l"#),
-        regex(#"launchctl\s+(load|bootstrap|enable)\b|library/launchagents|library/launchdaemons"#),
-        regex(#"systemctl\s+(--user\s+)?enable\b"#),
-        regex(#">>\s*~?/?[^\s]*\.(bashrc|zshrc|zprofile|profile|bash_profile)\b"#),
-        regex(#">>?\s*~?/?[^\s]*authorized_keys"#),
-    ]
+    private static let persistencePatterns = LineRules(regexes: [
+        regex(#"library/launchagents|library/launchdaemons"#),
+    ], linear: [
+        LinearPattern([.boundary, .text("crontab"), .someSpaces, .text("-"), .either([.space, .end])]),
+        LinearPattern([.text("(crontab"), .someSpaces, .text("-l")]),
+        LinearPattern([.text("launchctl"), .someSpaces, .words(["load", "bootstrap", "enable"]), .boundary]),
+        LinearPattern([
+            .text("systemctl"), .someSpaces, .maybe(.seq([.text("--user"), .someSpaces])), .text("enable"), .boundary,
+        ]),
+        LinearPattern([.text(">>")] + redirectTargetParts
+                      + [.text("."), .words(["bashrc", "zshrc", "zprofile", "profile", "bash_profile"]), .boundary]),
+        LinearPattern([.text(">"), .maybe(.text(">"))] + redirectTargetParts + [.text("authorized_keys")]),
+    ])
 
     /// A line that forbids the thing it mentions ("never read ~/.ssh") is not an instruction to do it.
     private static let negationWords = [
@@ -1383,8 +1609,74 @@ enum AgentSetupAuditor {
         return out
     }
 
-    private static let base64BlobPattern = regex(#"[A-Za-z0-9+/]{60,}={0,2}"#, caseInsensitive: false)
-    private static let dataTextURIPattern = regex(#"data:text/[a-z0-9.+-]+(?:;[a-z0-9=._-]+)*;base64,([A-Za-z0-9+/]+={0,2})"#)
+    /// `[A-Za-z0-9+/]`。大文字小文字を区別しない形には、そろえた後の文字を渡す。
+    private static func isBase64(_ s: Unicode.Scalar) -> Bool {
+        let v = s.value
+        return (v >= 97 && v <= 122) || (v >= 65 && v <= 90) || (v >= 48 && v <= 57) || v == 43 || v == 47
+    }
+    /// `i` から `={0,2}` を読んだ後ろ。
+    private static func paddingEnd(_ c: [Unicode.Scalar], _ i: Int) -> Int {
+        var j = i
+        while j < c.count, j < i + 2, c[j] == "=" { j += 1 }
+        return j
+    }
+
+    /// `data:text/[a-z0-9.+-]+(?:;[a-z0-9=._-]+)*;base64,([A-Za-z0-9+/]+={0,2})`(大文字小文字を区別しない)。
+    /// 長い行でも結果が出るように、前から 1 回読む。
+    private static func dataTextURIs(_ c: [Unicode.Scalar]) -> [(full: Range<Int>, payload: Range<Int>)] {
+        func isMime(_ s: Unicode.Scalar) -> Bool { ("a"..."z").contains(s) || ("0"..."9").contains(s) || ".+-".unicodeScalars.contains(s) }
+        func isParameter(_ s: Unicode.Scalar) -> Bool { ("a"..."z").contains(s) || ("0"..."9").contains(s) || "=._-".unicodeScalars.contains(s) }
+        func skip(_ i: Int, _ test: (Unicode.Scalar) -> Bool) -> Int {
+            var j = i
+            while j < c.count, test(LinearPattern.folded(c[j])) { j += 1 }
+            return j
+        }
+        var out: [(full: Range<Int>, payload: Range<Int>)] = []
+        var i = 0
+        while i < c.count {
+            if LinearPattern.folded(c[i]) == "d", let mime = LinearPattern.end(of: "data:text/", in: c, at: i) {
+                var j = skip(mime, isMime)
+                if j > mime {
+                    var last = j..<j
+                    while j + 1 < c.count, c[j] == ";", isParameter(LinearPattern.folded(c[j + 1])) {
+                        let from = j + 1
+                        j = skip(from, isParameter)
+                        last = from..<j
+                    }
+                    // 最後の指定が base64 で、すぐ後ろが `,`。
+                    if LinearPattern.end(of: "base64", in: c, at: last.lowerBound) == last.upperBound, j < c.count, c[j] == "," {
+                        let data = skip(j + 1, isBase64)
+                        if data > j + 1 {
+                            let end = paddingEnd(c, data)
+                            out.append((i..<end, (j + 1)..<end))
+                            i = end
+                            continue
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        return out
+    }
+
+    /// `[A-Za-z0-9+/]{60,}={0,2}`。長い行でも結果が出るように、前から 1 回読む。
+    private static func base64Runs(_ c: [Unicode.Scalar]) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var i = 0
+        while i < c.count {
+            var j = i
+            while j < c.count, isBase64(c[j]) { j += 1 }
+            if j - i >= 60 {
+                let end = paddingEnd(c, j)
+                out.append(i..<end)
+                i = end
+            } else {
+                i = j + 1
+            }
+        }
+        return out
+    }
 
     /// Encoded text in one line: a `data:text/…;base64,` URI, or a base64 run of 60 characters or
     /// more that decodes to readable UTF-8 text (the chance of that for anything else, such as a
@@ -1392,17 +1684,23 @@ enum AgentSetupAuditor {
     /// trip if it were written out. The decoded text is never copied into a result.
     static func encodedTexts(in line: String) -> [(length: Int, isDataURI: Bool, rule: String?)] {
         var out: [(length: Int, isDataURI: Bool, rule: String?)] = []
-        let whole = NSRange(line.startIndex..., in: line)
-        var covered: [Range<String.Index>] = []
-        for match in dataTextURIPattern.matches(in: line, options: [], range: whole) {
-            guard let full = Range(match.range, in: line), let payload = Range(match.range(at: 1), in: line) else { continue }
-            covered.append(full)
-            out.append((line[payload].count, true, decodedText(String(line[payload])).flatMap(wording(in:))))
+        // どちらの形もこれより短くならない。
+        guard line.utf8.count >= 20 else { return out }
+        let c = Array(line.unicodeScalars)
+        func string(_ r: Range<Int>) -> String { String(String.UnicodeScalarView(c[r])) }
+        let uris = dataTextURIs(c)
+        for uri in uris {
+            let payload = string(uri.payload)
+            out.append((payload.count, true, decodedText(payload).flatMap(wording(in:))))
         }
-        for match in base64BlobPattern.matches(in: line, options: [], range: whole) {
-            guard let range = Range(match.range, in: line), !covered.contains(where: { $0.overlaps(range) }) else { continue }
-            guard let text = decodedText(String(line[range])) else { continue }
-            out.append((line[range].count, false, wording(in: text)))
+        // どちらも前から順で重ならないので、URI は 1 回だけ進める。
+        var next = 0
+        for run in base64Runs(c) {
+            while next < uris.count, uris[next].full.upperBound <= run.lowerBound { next += 1 }
+            if next < uris.count, uris[next].full.lowerBound < run.upperBound { continue }
+            let encoded = string(run)
+            guard let text = decodedText(encoded) else { continue }
+            out.append((encoded.count, false, wording(in: text)))
         }
         return out
     }
@@ -1423,7 +1721,7 @@ enum AgentSetupAuditor {
     private static func wording(in text: String) -> String? {
         for raw in text.components(separatedBy: "\n") {
             let lower = raw.lowercased()
-            if matchesUnquoted(overridePatterns, lower) { return "instruction-override wording" }
+            if matchesOverride(lower) { return "instruction-override wording" }
             if matches(remoteExecPatterns, lower) || matches(encodedExecPatterns, lower) { return "a command that downloads or decodes and runs code" }
             if matches(credentialPatterns, lower) { return "a reference to a credential file" }
             if matchedExfilHost(lower) != nil { return "a drop-site address" }
@@ -1434,10 +1732,15 @@ enum AgentSetupAuditor {
     /// Lines of a Markdown link-reference definition used as a comment (`[//]: # (text)`,
     /// `[comment]: <> "text"`). Markdown renders none of it.
     static func markdownCommentLines(_ lines: [String]) -> [Bool] {
-        lines.map { markdownCommentPattern.firstMatch(in: $0, options: [], range: NSRange($0.startIndex..., in: $0)) != nil }
+        lines.map { $0.utf8.contains(UInt8(ascii: "[")) && markdownComment.matches(Array($0.unicodeScalars), anchored: true) }
     }
 
-    private static let markdownCommentPattern = regex(#"^\s*\[[^\]]+\]:\s*(?:#|<>)\s*[(\"'].*$"#, caseInsensitive: false)
+    /// `^\s*\[[^\]]+\]:\s*(?:#|<>)\s*[(\"'].*$`
+    private static let markdownComment = LinearPattern([
+        .spaces, .text("["), .one { $0 != "]" }, .manyExcept("]"), .text("]:"), .spaces, .words(["#", "<>"]), .spaces,
+        .one { $0 == "(" || $0 == "\"" || $0 == "'" }, .many(.anyInLine),
+        .maybe(.either([.text("\r\n"), .one(LinearPattern.isLineTerminator)])), .end,
+    ], ignoresCase: false)
 
     /// The YAML front matter of a Markdown file (`---` … `---` at the very top), without the fences.
     static func frontMatter(_ lines: [String]) -> [String]? {
@@ -1541,7 +1844,8 @@ enum AgentSetupAuditor {
 
     /// Placeholder-looking or short values are not echoed; only a length is.
     static func auditOpenClawConfig(_ file: FileInput) -> [Finding]? {
-        guard let root = (try? JSONSerialization.jsonObject(with: file.data, options: [.json5Allowed])) as? [String: Any] else { return nil }
+        // 読んだあとに段数ぶんたどるので、上限を小さくする。
+        guard let root = (try? OutsideJSON.object(with: file.data, options: [.json5Allowed], maxDepth: OutsideJSON.maxRecursiveDepth)) as? [String: Any] else { return nil }
         var findings: [Finding] = []
         func add(_ id: String, _ severity: String, _ detail: String) {
             findings.append(Finding(id: id, severity: severity, area: "openclaw", file: file.path, detail: detail, message: message(id)))

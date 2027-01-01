@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -98,6 +98,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
             NotificationCenter.default.post(name: .languageDidChange, object: nil)
         }
     }
+
+    /// 画面と通知の日時、大きさ、相対の時刻の書き方。macOS の言語ではなく、アプリの言語に合わせる。
+    static var locale: Locale { Locale(identifier: activeLocaleCode) }
 
     static var activeLocaleCode: String {
         let cur = AppLanguage.current
@@ -272,7 +275,56 @@ func locFormat(_ key: String, localeCode code: String, _ args: CVarArg...) -> St
 }
 
 func locFormat(_ key: String, localeCode code: String, arguments args: [CVarArg]) -> String {
-    String(format: loc(key, localeCode: code), locale: Locale(identifier: code), arguments: args)
+    let numbers = PlainNumbers.positions(in: key)
+    guard !numbers.isEmpty else { return String(format: loc(key, localeCode: code), locale: Locale(identifier: code), arguments: args) }
+    return String(format: PlainNumbers.asText(loc(key, localeCode: code), numbers), locale: Locale(identifier: code),
+                  arguments: args.enumerated().map { numbers.contains($0.offset + 1) ? "\($0.element)" : $0.element })
+}
+
+/// ポート番号と PID は数量ではないので、桁の区切り(8,080)を入れない。
+enum PlainNumbers {
+    private static let spec = try! NSRegularExpression(pattern: "%(?:(\\d+)\\$)?(@|d|ld|lld|[.\\d]*f|%)")
+    private static let label = try! NSRegularExpression(pattern: "(?:PID|ポート|TCP|UDP|番号)[:： ]*$")
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: Set<Int>] = [:]
+
+    /// 日本語の文(キー)の中で、番号を入れる引数の順番(1 から)。
+    static func positions(in key: String) -> Set<Int> {
+        lock.lock(); defer { lock.unlock() }
+        if let p = known[key] { return p }
+        var out: Set<Int> = []
+        each(key) { index, kind, range in
+            let before = (key as NSString).substring(to: range.location)
+            if kind.hasSuffix("d"), label.firstMatch(in: before, range: NSRange(before.startIndex..., in: before)) != nil { out.insert(index) }
+        }
+        known[key] = out
+        return out
+    }
+
+    /// 訳文の中の同じ引数を、文字列として入れる形に替える。
+    static func asText(_ template: String, _ numbers: Set<Int>) -> String {
+        let out = NSMutableString(string: template)
+        var shift = 0
+        each(template) { index, kind, range in
+            guard numbers.contains(index), kind.hasSuffix("d") else { return }
+            let tail = NSRange(location: range.location + range.length - (kind as NSString).length + shift, length: (kind as NSString).length)
+            out.replaceCharacters(in: tail, with: "@")
+            shift += 1 - tail.length
+        }
+        return out as String
+    }
+
+    private static func each(_ text: String, _ body: (Int, String, NSRange) -> Void) {
+        let ns = text as NSString
+        var next = 1
+        for m in spec.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let kind = ns.substring(with: m.range(at: 2))
+            guard kind != "%" else { continue }
+            let explicit = m.range(at: 1).location == NSNotFound ? nil : Int(ns.substring(with: m.range(at: 1)))
+            body(explicit ?? next, kind, m.range)
+            if explicit == nil { next += 1 }
+        }
+    }
 }
 
 /// Text handed to an LLM (MCP results: errors, caveats, finding explanations) is English whatever the display
@@ -322,4 +374,16 @@ func locBullet(_ text: String, localeCode code: String = AppLanguage.activeLocal
 /// 箇条の続きの行の字下げ。日本語は全角の空白、ほかの言語は ASCII の空白 2 つ(英語などに全角の空白を出さない)。
 func locIndent(localeCode code: String = AppLanguage.activeLocaleCode) -> String {
     code == "ja" ? "\u{3000}" : "  "
+}
+
+extension Date {
+    /// アプリの言語で書いた日時。CSV、JSON、記録の決まった形には使わない。
+    func shown(date: Date.FormatStyle.DateStyle = .numeric, time: Date.FormatStyle.TimeStyle = .shortened, localeCode: String = AppLanguage.activeLocaleCode) -> String {
+        formatted(Date.FormatStyle(date: date, time: time, locale: Locale(identifier: localeCode)))
+    }
+}
+
+/// アプリの言語で書いたファイルや容量の大きさ。
+func shownSize(_ bytes: Int64, localeCode: String = AppLanguage.activeLocaleCode) -> String {
+    bytes.formatted(.byteCount(style: .file).locale(Locale(identifier: localeCode)))
 }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -194,7 +194,7 @@ enum InterpreterCode {
 
     static func facts(path: String) -> Facts {
         var out = Facts()
-        guard let h = FileHandle(forReadingAtPath: path) else { return out }
+        guard let h = RegularFile.openForReading(atPath: path) else { return out }
         defer { try? h.close() }
         func read(_ off: UInt64, _ n: Int) -> [UInt8]? {
             guard n >= 0, n < 64 << 20 else { return nil }
@@ -236,8 +236,8 @@ enum InterpreterCode {
                     if nameOff < size { out.dylibs.append(String(decoding: cmds[(o + nameOff)..<(o + size)].prefix(while: { $0 != 0 }), as: UTF8.self)) }
                 case 0x19 where size >= 72:                               // LC_SEGMENT_64
                     out.segments.insert(name16(cmds, o + 8))
-                    let nsects = Int(le32(cmds, o + 64))
-                    for k in 0..<nsects where 72 + (k + 1) * 80 <= size { out.sections.insert(name16(cmds, o + 72 + k * 80)) }
+                    let nsects = min(Int(le32(cmds, o + 64)), (size - 72) / 80)
+                    for k in 0..<nsects { out.sections.insert(name16(cmds, o + 72 + k * 80)) }
                 case 0x2 where size >= 24:                                // LC_SYMTAB
                     symtab = (le32(cmds, o + 8), le32(cmds, o + 12), le32(cmds, o + 16), le32(cmds, o + 20))
                 default:

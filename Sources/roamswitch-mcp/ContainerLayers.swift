@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -489,9 +489,14 @@ enum ContainerLayers {
         }
         // The order of the layers: the manifest's, else the order they appear in.
         var order: [String] = []
-        if let m = manifest, let v = try? JSONSerialization.jsonObject(with: Data(m)) as? [[String: Any]],
-           let ls = v.first?["Layers"] as? [Any] {
-            order = ls.compactMap { ($0 as? String).map(clean) }
+        if let m = manifest {
+            do {
+                if let v = try OutsideJSON.object(with: Data(m)) as? [[String: Any]], let ls = v.first?["Layers"] as? [Any] {
+                    order = ls.compactMap { ($0 as? String).map(clean) }
+                }
+            } catch is OutsideJSON.TooDeep {
+                throw LayerError.limitExceeded("manifest")
+            } catch {}
         }
         let ordered: [LayerFacts] = order.isEmpty
             ? layers.map { $0.1 }

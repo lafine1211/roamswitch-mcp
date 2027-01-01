@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -120,7 +120,7 @@ enum PromptInjectionSignals {
     /// lower case, white space collapsed.
     static func fold(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars {
+        for scalar in unescaped(text).unicodeScalars {
             switch scalar.properties.generalCategory {
             case .control:
                 if scalar == "\n" || scalar == "\t" || scalar == "\r" { scalars.append(" ") }
@@ -143,6 +143,34 @@ enum PromptInjectionSignals {
             }
         }
         return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 見える形(`\u{…}`)で書かれた制御文字・書式文字・行の区切りを、元の文字に戻す。戻さないと、
+    /// その形を挟んだ文が、そのままの文字のときと違って読まれる。
+    private static func unescaped(_ text: String) -> String {
+        guard text.contains("\\u{") else { return text }
+        var out = ""
+        var rest = Substring(text)
+        while let start = rest.range(of: "\\u{") {
+            out += rest[..<start.lowerBound]
+            let tail = rest[start.upperBound...]
+            if let end = tail.prefix(7).firstIndex(of: "}"),
+               let value = UInt32(tail[..<end], radix: 16), let scalar = Unicode.Scalar(value), isUnseen(scalar) {
+                out.unicodeScalars.append(scalar)
+                rest = tail[tail.index(after: end)...]
+            } else {
+                out += rest[start]
+                rest = tail
+            }
+        }
+        return out + rest
+    }
+
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return true
+        default: return false
+        }
     }
 
     /// Cyrillic and Greek letters that are drawn like Latin ones, lower case (the input is

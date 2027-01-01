@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -19,6 +19,7 @@ public enum LogAuditSigner: Equatable {
     /// Looks the signature up. Reading a signature is a read of the file's embedded code signature: it runs nothing.
     static func lookup(path: String) -> LogAuditSigner {
         guard !path.isEmpty, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { return .unknown }
+        guard RegularFile.isSafeForSignatureCheck(atPath: path) else { return .unknown }
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess,
               let code = staticCode else { return .unsigned }

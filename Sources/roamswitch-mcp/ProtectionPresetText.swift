@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -66,19 +66,19 @@ enum ProtectionPresetText {
 
     // MARK: - Values
 
-    static func valueLabel(_ value: PresetValue) -> String {
+    static func valueLabel(_ value: PresetValue, localeCode: String = AppLanguage.activeLocaleCode) -> String {
         switch value {
-        case .bool(let on): return on ? loc("オン") : loc("オフ")
+        case .bool(let on): return on ? loc("オン", localeCode: localeCode) : loc("オフ", localeCode: localeCode)
         case .int(let n): return String(n)
         case .string(let s):
             switch s {
-            case "awayOnly": return loc("信頼以外のネットワークのみ")
-            case "always": return loc("常に")
-            case "critical": return loc("重大のみ")
-            case "high": return loc("重大と高")
-            case "block": return loc("ブロック")
-            case "warn": return loc("警告")
-            case "off": return loc("オフ")
+            case "awayOnly": return loc("信頼以外のネットワークのみ", localeCode: localeCode)
+            case "always": return loc("常に", localeCode: localeCode)
+            case "critical": return loc("重大のみ", localeCode: localeCode)
+            case "high": return loc("重大と高", localeCode: localeCode)
+            case "block": return loc("ブロック", localeCode: localeCode)
+            case "warn": return loc("警告", localeCode: localeCode)
+            case "off": return loc("オフ", localeCode: localeCode)
             default: return s
             }
         }

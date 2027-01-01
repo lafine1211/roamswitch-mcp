@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -23,7 +23,7 @@ import Foundation
 // A helper restart is itself a gap for every helper reader that was running (see `begin`).
 
 /// One file or folder the last scan could not examine, and why. The path is local to this Mac; `reason` is a code
-/// (`permission_denied`, `not_permitted`, `type_unreadable`, `too_large`, `other`), never a sentence.
+/// (`permission_denied`, `not_permitted`, `type_unreadable`, `too_large`, `over_read_limit`, `nested_too_deep`, `name_taken`, `other`), never a sentence.
 public struct GuardSkippedItem: Codable, Equatable {
     public var path: String
     public var reason: String
@@ -37,8 +37,16 @@ public enum GuardSkip {
     public static let notPermitted = "not_permitted"
     public static let typeUnreadable = "type_unreadable"
     public static let tooLarge = "too_large"
+    /// 大きさが読み取りの上限を超えるため、中身を調べていない(`tooLarge` は先頭と末尾を調べたもの)。
+    public static let overReadLimit = "over_read_limit"
+    /// 入れ子が読み取りの段数の上限を超えるため、中身を調べていない。
+    public static let nestedTooDeep = "nested_too_deep"
     /// A folder the guard was told to look at that does not exist (a registered root that was deleted or renamed).
     public static let notFound = "not_found"
+    /// 置くはずのおとりと同じ名前の、別のもの(リンク、フォルダー、利用者のファイル)がある。
+    public static let nameTaken = "name_taken"
+    /// 上限に達して、調べきれていないフォルダー。
+    public static let notFinished = "not_finished"
     public static let other = "other"
 
     /// The reason code for a failed open, or nil when the file is simply gone (deleted while the scan ran: there is
@@ -54,7 +62,7 @@ public enum GuardSkip {
 
     /// Asks the system why `path` cannot be opened for reading right now. nil: it opens after all or it is gone.
     public static func openFailureReason(path: String) -> String? {
-        let fd = open(path, O_RDONLY)
+        let fd = RegularFile.openDescriptor(atPath: path)
         if fd >= 0 { close(fd); return other }
         return reason(forErrno: errno)
     }
@@ -113,6 +121,12 @@ public struct GuardReaderHealth: Codable, Equatable {
     public var lastGapAt: Double?
     /// A gap is open: the input stopped and has not been read again since.
     public var inGap = false
+    /// `gaps` のうち、このガードを動かすプロセス(アプリかヘルパー)が動いていなかった時間の数と、最後の回の始まり。
+    /// 動いていて取りこぼしたのとは違うので、画面では分けて書く。古い記録にはない。
+    public var gapsWhileDown: Int?
+    public var lastDownAt: Double?
+    /// Mac の電源が切れていた時間のあとで、まだ読み始めていない。途切れとして数えていないので、このまま読めなければ、そこから数える。
+    public var awaitingStart: Bool?
     /// The source cannot be read right now.
     public var unreadable = false
     /// `reader_not_running`, `start_refused`, `launch_failed`, `too_many_restarts`, `permission`, `tool_missing`,
@@ -135,6 +149,8 @@ public struct GuardReaderHealth: Codable, Equatable {
     /// keeps, a walk that stopped at its folder limit, more files than its list holds). nil where the source has no such
     /// limit. What was left out was not looked at, the same as an unreadable file.
     public var scopeLimited: Bool?
+    /// フォルダーごと届いたもののうち、上限に達して調べきれていないフォルダーの数。場所は `skippedSamples` に入る。
+    public var foldersNotFinished: Int?
     /// The last read of a log query (the scheduled log audit) delivered only part of the window, and why: `timeout` (the
     /// wall-clock ceiling stopped it), `output_cap` (the output went past the byte cap and the oldest part was dropped) or
     /// `exit_error` (it ended with an error after some output). nil when the last read was whole, or the source is no log
@@ -153,8 +169,9 @@ public struct GuardReaderHealth: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case gapsWhileDown, lastDownAt, awaitingStart
         case active, restarts, lastRestartAt, gaps, lastGapAt, inGap, unreadable, reason, linesDropped, oversizeDropped, lastDropAt
-        case filesUnreadable, filesUnreadableAt, foldersUnreadable, filesTruncated, scopeLimited, readLimited, readLimitedAt, skippedSamples, updatedAt
+        case filesUnreadable, filesUnreadableAt, foldersUnreadable, filesTruncated, scopeLimited, foldersNotFinished, readLimited, readLimitedAt, skippedSamples, updatedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -165,6 +182,9 @@ public struct GuardReaderHealth: Codable, Equatable {
         gaps = try c.decodeIfPresent(Int.self, forKey: .gaps) ?? 0
         lastGapAt = try c.decodeIfPresent(Double.self, forKey: .lastGapAt)
         inGap = try c.decodeIfPresent(Bool.self, forKey: .inGap) ?? false
+        gapsWhileDown = try c.decodeIfPresent(Int.self, forKey: .gapsWhileDown)
+        lastDownAt = try c.decodeIfPresent(Double.self, forKey: .lastDownAt)
+        awaitingStart = try c.decodeIfPresent(Bool.self, forKey: .awaitingStart)
         unreadable = try c.decodeIfPresent(Bool.self, forKey: .unreadable) ?? false
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         linesDropped = try c.decodeIfPresent(UInt64.self, forKey: .linesDropped)
@@ -175,6 +195,7 @@ public struct GuardReaderHealth: Codable, Equatable {
         foldersUnreadable = try c.decodeIfPresent(Int.self, forKey: .foldersUnreadable)
         filesTruncated = try c.decodeIfPresent(Int.self, forKey: .filesTruncated)
         scopeLimited = try c.decodeIfPresent(Bool.self, forKey: .scopeLimited)
+        foldersNotFinished = try c.decodeIfPresent(Int.self, forKey: .foldersNotFinished)
         readLimited = try c.decodeIfPresent(String.self, forKey: .readLimited)
         readLimitedAt = try c.decodeIfPresent(Double.self, forKey: .readLimitedAt)
         skippedSamples = try c.decodeIfPresent([GuardSkippedItem].self, forKey: .skippedSamples)
@@ -184,7 +205,8 @@ public struct GuardReaderHealth: Codable, Equatable {
     // MARK: Transitions (pure)
 
     private mutating func openGap(at now: Double) {
-        guard !inGap else { return }
+        guard !inGap || awaitingStart == true else { return }
+        awaitingStart = nil
         inGap = true
         gaps += 1
         lastGapAt = now
@@ -197,9 +219,16 @@ public struct GuardReaderHealth: Codable, Equatable {
     public var needsStart: Bool { !active || unreadable || inGap }
 
     /// The reader began reading. Closes an open gap.
+    /// 切ってから入れ直したとき(「このガードを再起動」)は、名前のない「読めなかった件数」を数え直す。前の版が残した件数で、どれのことか
+    /// 分からず、ファイルは次に変わるまで調べないので、そのままでは消えない。読めないものがあれば、調べたときに名前つきで数える。
     public mutating func markStarted(now: Double) {
+        if !active, (skippedSamples ?? []).isEmpty {
+            if filesUnreadable != nil { filesUnreadable = 0 }
+            if foldersUnreadable != nil { foldersUnreadable = 0 }
+        }
         active = true
         inGap = false
+        awaitingStart = nil
         unreadable = false
         reason = nil
         updatedAt = now
@@ -224,14 +253,34 @@ public struct GuardReaderHealth: Codable, Equatable {
         active = true
         unreadable = true
         self.reason = reason
-        openGap(at: now)
+        if Self.withoutGaps.contains(reason) { forgetGaps() } else { openGap(at: now) }
         updatedAt = now
+    }
+
+    /// 見張るフォルダーが 1 つも登録されていない。設定はオンでも、見張る対象がないので、読めなかった時間も、再起動で途切れた時間も
+    /// ない。
+    static let nothingToWatch = "no_folders_registered"
+    /// ClamAV の検査が失敗している。ほかの検査は動いているので、途切れとしては数えない。
+    public static let clamScanFailed = "clamav_scan_failed"
+    private static let withoutGaps: Set<String> = [nothingToWatch, clamScanFailed]
+
+    /// 途切れと再起動の数を、ないものに戻す(以前の版は、対象がないままアプリを開くたびに 1 回ずつ数えていた)。
+    private mutating func forgetGaps() {
+        inGap = false
+        awaitingStart = nil
+        gapsWhileDown = nil
+        lastDownAt = nil
+        gaps = 0
+        lastGapAt = nil
+        restarts = 0
+        lastRestartAt = nil
     }
 
     /// An intentional stop (guard switched off, nothing left to watch). Not a gap.
     public mutating func markStopped(now: Double) {
         active = false
         inGap = false
+        awaitingStart = nil
         unreadable = false
         reason = nil
         updatedAt = now
@@ -265,9 +314,11 @@ public struct GuardReaderHealth: Codable, Equatable {
 
     /// The result of one scan: how many files it had to skip because they could not be opened or read. Replaces the
     /// previous count (it is "the last scan", not a running total); the time moves only when something was skipped.
-    public mutating func setFilesUnreadable(_ count: Int, samples: [GuardSkippedItem] = [], now: Double) {
+    /// `folders`: 一覧を取れなかったフォルダー(`setScanResult` が数えたもの)。その名前は、件数が残っているあいだ、消さない。
+    public mutating func setFilesUnreadable(_ count: Int, samples: [GuardSkippedItem] = [], folders: [String] = [], now: Double) {
         filesUnreadable = count
-        skippedSamples = samples
+        let kept = (foldersUnreadable ?? 0) > 0 ? (skippedSamples ?? []).filter { folders.contains($0.path) } : []
+        skippedSamples = Array((kept + samples.filter { s in !kept.contains(s) }).prefix(GuardSkip.sampleCap))
         if count > 0 { filesUnreadableAt = now }
         updatedAt = now
     }
@@ -287,6 +338,12 @@ public struct GuardReaderHealth: Codable, Equatable {
     /// Whether the last scan left part of its scope out because a limit was reached. Replaces the previous answer.
     public mutating func setScopeLimited(_ limited: Bool, now: Double) {
         scopeLimited = limited
+        updatedAt = now
+    }
+
+    public mutating func setFoldersNotFinished(_ count: Int, samples: [GuardSkippedItem], now: Double) {
+        foldersNotFinished = count
+        skippedSamples = samples
         updatedAt = now
     }
 
@@ -314,10 +371,25 @@ public struct GuardReaderHealth: Codable, Equatable {
     /// between is a gap that started when the record was last written.
     public mutating func markLostWhileProcessWasDown(now: Double) {
         guard active else { return }
+        if unreadable, let reason, Self.withoutGaps.contains(reason) { forgetGaps(); return }
         gaps += 1
         lastGapAt = updatedAt > 0 ? updatedAt : now
+        gapsWhileDown = (gapsWhileDown ?? 0) + 1
+        lastDownAt = lastGapAt
         restarts += 1
         lastRestartAt = now
+        inGap = true
+        awaitingStart = nil
+        updatedAt = now
+    }
+
+    /// 前回の終わりから今までの間、Mac の電源が切れていた(`PowerOffGap`)。見落とした出来事はないので、途切れとして数えない。
+    /// それより前の途切れの記録は、そのまま残す。
+    public mutating func markPoweredOff(now: Double) {
+        guard active else { return }
+        if unreadable, let reason, Self.withoutGaps.contains(reason) { forgetGaps(); return }
+        // 電源を切る前から読めていなかった途切れは、もう数えてある。
+        if !inGap { awaitingStart = true }
         inGap = true
         updatedAt = now
     }
@@ -410,11 +482,7 @@ public enum GuardReaderHealthStore {
         return testDefaults
     }
 
-    private static var isRunningUnderXCTest: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
-            || NSClassFromString("XCTestCase") != nil
-    }
+    static var isRunningUnderXCTest: Bool { StorePaths.isRunningUnitTests }
 
     /// Emptied the first time a test process asks, so one test run does not see what the run before left.
     private static let testDefaults: UserDefaults = {
@@ -553,7 +621,7 @@ public enum GuardReaderHealthStore {
         // The plist watch is FSEvents; the start-up script poll (shell rc, periodic, hooks) is a narrower input.
         "persistenceMonitor": GuardSources(sources: ["persistenceMonitorFSEvents"], auxiliary: ["startupScriptPoll"], idleIsHealthy: false),
         // The static signature pass runs per batch of downloads; what it could not examine in the last batch is the auxiliary record.
-        "webMailDownloadGuard": GuardSources(sources: ["webMailDownloadFSEvents"], auxiliary: ["staticSignatureScan"], idleIsHealthy: false),
+        "webMailDownloadGuard": GuardSources(sources: ["webMailDownloadFSEvents"], auxiliary: ["staticSignatureScan", "arrivedFolderScan", "downloadClamScan"], idleIsHealthy: false),
         "browserCredentialWatchGuard": GuardSources(sources: ["browserCredentialWatchFSEvents"], auxiliary: [], idleIsHealthy: false),
         // Endpoint Security only: the extension's events are the input. Without the extension the guard says so through the route record
         // (`ESGuardRouteState`, `get_guard_status`), not through a reader that is not there.
@@ -617,7 +685,7 @@ public enum GuardReaderHealthStore {
             h.inGap || (h.lastGapAt.map { now - $0 <= gapWindowSecs } ?? false)
                 || (h.lastDropAt.map { now - $0 <= gapWindowSecs } ?? false)
                 || (h.filesUnreadable ?? 0) > 0 || (h.foldersUnreadable ?? 0) > 0 || (h.filesTruncated ?? 0) > 0
-                || h.scopeLimited == true || h.readLimited != nil
+                || h.scopeLimited == true || (h.foldersNotFinished ?? 0) > 0 || h.readLimited != nil
         }
         if healths.contains(where: lostRecently) { return "partial" }
         for id in def.auxiliary {
@@ -634,6 +702,9 @@ public enum GuardReaderHealthStore {
 public final class GuardReaderHealthRecorder {
     public typealias Persist = (_ source: String, _ health: GuardReaderHealth) -> Void
     public static let minWriteInterval: Double = 5
+    /// アプリの設定に置く記録は、書くたびに設定全体が書き直されるので、数だけの変化は間をあける。
+    public static let appWriteInterval: Double = 30
+    private let writeInterval: Double
 
     private let lock = NSLock()
     private var health: GuardReaderHealth
@@ -644,19 +715,21 @@ public final class GuardReaderHealthRecorder {
     private let flushQueue = DispatchQueue(label: "com.tetsuharu.RoamSwitch.readerHealthFlush")
 
     /// `prior` is the record the previous run of this process left. If it was meant to be running, its end
-    /// was not clean and that interval is counted as a gap.
-    public init(source: String, prior: GuardReaderHealth?, now: Double = Date().timeIntervalSince1970, persist: @escaping Persist) {
+    /// was not clean and that interval is counted as a gap, unless the Mac was powered off for all of it (`PowerOffGap`).
+    public init(source: String, prior: GuardReaderHealth?, now: Double = Date().timeIntervalSince1970,
+                poweredOff: Bool = PowerOffGap.atThisLaunch, writeInterval: Double = GuardReaderHealthRecorder.minWriteInterval, persist: @escaping Persist) {
+        self.writeInterval = writeInterval
         self.source = source
         self.persist = persist
         var h = prior ?? GuardReaderHealth()
-        h.markLostWhileProcessWasDown(now: now)
+        if poweredOff { h.markPoweredOff(now: now) } else { h.markLostWhileProcessWasDown(now: now) }
         health = h
         if prior != nil { persist(source, h); lastWriteAt = now }
     }
 
     /// A recorder for a reader that lives in the app; its record is kept in the shared preferences.
     public static func forApp(source: String, defaults: UserDefaults = GuardReaderHealthStore.processDefaults) -> GuardReaderHealthRecorder {
-        GuardReaderHealthRecorder(source: source, prior: GuardReaderHealthStore.readApp(defaults: defaults)[source],
+        GuardReaderHealthRecorder(source: source, prior: GuardReaderHealthStore.readApp(defaults: defaults)[source], writeInterval: appWriteInterval,
                                   persist: { GuardReaderHealthStore.writeApp(source: $0, health: $1, defaults: defaults) })
     }
 
@@ -676,7 +749,7 @@ public final class GuardReaderHealthRecorder {
         change(&health, now)
         health.updatedAt = now
         let snap = health
-        let due = force || now - lastWriteAt >= Self.minWriteInterval
+        let due = force || now - lastWriteAt >= writeInterval
         if due { lastWriteAt = now }
         let needTrailing = !due && !flushScheduled
         if needTrailing { flushScheduled = true }
@@ -684,7 +757,7 @@ public final class GuardReaderHealthRecorder {
         if due {
             persist(source, snap)
         } else if needTrailing {
-            flushQueue.asyncAfter(deadline: .now() + Self.minWriteInterval) { [weak self] in self?.flush() }
+            flushQueue.asyncAfter(deadline: .now() + writeInterval) { [weak self] in self?.flush() }
         }
     }
 
@@ -695,6 +768,157 @@ public final class GuardReaderHealthRecorder {
         lastWriteAt = max(lastWriteAt, health.updatedAt)
         lock.unlock()
         persist(source, snap)
+    }
+}
+
+// MARK: - 電源が切れていた時間
+
+/// 前回このプロセスが終わってから今回始まるまでの間、Mac の電源が切れていただけかどうか。電源が切れている間は何も起きないので、
+/// 見落としはない。それ以外(アプリを終了していた、異常終了した、ログインを待っていた)は、今までどおり途切れとして数える。
+///
+/// シャットダウンと起動の時刻は、root だけが書ける記録(`last` が読むもの)から取る。利用者の権限で書ける終了時刻だけでは決めない。
+/// 1 つでも読めなければ、途切れとして数える。
+public enum PowerOffGap {
+    public struct Evidence: Equatable {
+        /// 今回の起動の直前に記録されたシャットダウン。間に別の起動があるとき(異常終了など)は nil。
+        public var shutdownAt: Double?
+        public var bootAt: Double?
+        /// 前回このプロセスが終わった時刻。
+        public var stoppedAt: Double?
+        /// 今回このプロセスが始まった時刻。
+        public var startedAt: Double?
+
+        public init(shutdownAt: Double?, bootAt: Double?, stoppedAt: Double?, startedAt: Double?) {
+            self.shutdownAt = shutdownAt; self.bootAt = bootAt; self.stoppedAt = stoppedAt; self.startedAt = startedAt
+        }
+    }
+
+    /// 終了とシャットダウンの記録の差の上限。
+    static let maxStopToShutdown: Double = 120
+    /// 起動からこのプロセスの開始までの上限。ログイン画面で待っていた時間は、動いていなかった時間として数える。
+    static let maxBootToStart: Double = 300
+
+    public static func isPowerOffOnly(_ e: Evidence) -> Bool {
+        guard let shutdown = e.shutdownAt, let boot = e.bootAt, let stopped = e.stoppedAt, let started = e.startedAt else { return false }
+        return shutdown < boot && abs(shutdown - stopped) <= maxStopToShutdown && stopped < boot
+            && started >= boot && started - boot <= maxBootToStart
+    }
+
+    public enum Entry: Equatable { case boot(Double), shutdown(Double) }
+
+    /// 新しい順の記録から、今回の起動の直前のシャットダウンを選ぶ。今回の起動の記録は、`kern.boottime` と少しずれる。
+    public static func shutdown(before boot: Double, newestFirst entries: [Entry]) -> Double? {
+        for entry in entries {
+            switch entry {
+            case .boot(let t):
+                if t > boot || boot - t <= 120 { continue }
+                return nil
+            case .shutdown(let t):
+                if t > boot { continue }
+                return t
+            }
+        }
+        return nil
+    }
+
+    /// macOS が電源を切る前にログを書き終えた記録(root だけが書ける)。`last` に残らないシャットダウンも、ここには残る。強制終了や
+    /// カーネルパニックでは残らない。
+    static let logFlushFolder = "/var/db/diagnostics"
+
+    /// `SIGTERM: [1796344401] All buffers flushed` の時刻。終わりまで書けたものだけを使う。
+    static func flushTimes(_ log: String) -> [Double] {
+        log.split(whereSeparator: \.isNewline).compactMap { line in
+            guard line.hasPrefix("SIGTERM: ["), line.contains("All buffers flushed"), let end = line.firstIndex(of: "]") else { return nil }
+            return Double(line[line.index(line.startIndex, offsetBy: 10)..<end])
+        }
+    }
+
+    /// 2 つの記録を合わせて、新しい順に並べる。
+    static func merged(_ entries: [Entry], flushes: [Double]) -> [Entry] {
+        func at(_ e: Entry) -> Double { switch e { case .boot(let t), .shutdown(let t): return t } }
+        return (entries + flushes.map { .shutdown($0) }).sorted { at($0) > at($1) }
+    }
+
+    static func readFlushTimes(folder: String = logFlushFolder) -> [Double] {
+        // 番号の小さいものが新しい。入れ替わった直後に備えて、2 つまで読む。
+        (0...1).flatMap { n -> [Double] in
+            guard let data = FileManager.default.contents(atPath: "\(folder)/shutdown.\(n).log") else { return [] }
+            return flushTimes(String(decoding: data.suffix(4 << 20), as: UTF8.self))
+        }
+    }
+
+    /// このプロセスで 1 回だけ調べた結果。単体試験の中では、いつも false。
+    public static let atThisLaunch: Bool = {
+        guard !GuardReaderHealthStore.isRunningUnderXCTest else { return false }
+        let boot = bootTime()
+        let entries = boot.map { readEntries(before: $0) } ?? []
+        let flushes = readFlushTimes()
+        func found(_ list: [Entry]) -> Double? { boot.flatMap { shutdown(before: $0, newestFirst: list) } }
+        let evidence = Evidence(shutdownAt: found(merged(entries, flushes: flushes)), bootAt: boot, stoppedAt: readStop(), startedAt: processStart())
+        let result = isPowerOffOnly(evidence)
+        func text(_ v: Double?) -> String { v.map { String(Int($0)) } ?? "none" }
+        PublicLogText.log(String(format: "RoamSwitch: power-off check: shutdown=%@ (last=%@ shutdown_log=%@) boot=%@ stopped=%@ started=%@ power_off_only=%@", text(evidence.shutdownAt),
+              text(found(entries)), text(flushes.filter { $0 <= (boot ?? 0) }.max()),
+              text(evidence.bootAt), text(evidence.stoppedAt), text(evidence.startedAt), result ? "yes" : "no"))
+        return result
+    }()
+
+    // MARK: 終了時刻
+
+    static let stopDefaultsKey = "RoamSwitch.StoppedAtV1"
+    static let helperStopFile = GuardReaderHealthStore.stateDir + "/helper_stopped_at"
+
+    /// アプリ(環境設定)かヘルパー(root のファイル)が終わるときに、1 回だけ書く。
+    public static func recordStop(now: Double = Date().timeIntervalSince1970) {
+        if geteuid() == 0 {
+            try? AtomicFile.write(Data(String(Int(now)).utf8), to: URL(fileURLWithPath: helperStopFile), mode: 0o600)
+        } else {
+            GuardReaderHealthStore.processDefaults.set(now, forKey: stopDefaultsKey)
+            CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        }
+    }
+
+    private static func readStop() -> Double? {
+        if geteuid() == 0 {
+            return (try? String(contentsOfFile: helperStopFile, encoding: .utf8)).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let t = GuardReaderHealthStore.processDefaults.double(forKey: stopDefaultsKey)
+        return t > 0 ? t : nil
+    }
+
+    // MARK: システムの記録
+
+    private static func bootTime() -> Double? {
+        var tv = timeval()
+        var size = MemoryLayout<timeval>.stride
+        guard sysctlbyname("kern.boottime", &tv, &size, nil, 0) == 0, tv.tv_sec > 0 else { return nil }
+        return Double(tv.tv_sec)
+    }
+
+    private static func processStart() -> Double? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_start_tvsec > 0 else { return nil }
+        return Double(info.pbi_start_tvsec)
+    }
+
+    /// 新しい順に、`boot` より前の起動かシャットダウンが見つかるまで読む。
+    static func readEntries(before boot: Double, limit: Int = 20_000) -> [Entry] {
+        var out: [Entry] = []
+        setutxent_wtmp(0)
+        defer { endutxent_wtmp() }
+        for _ in 0..<limit {
+            guard let entry = getutxent_wtmp()?.pointee else { break }
+            let at = Double(entry.ut_tv.tv_sec)
+            switch Int32(entry.ut_type) {
+            case BOOT_TIME: out.append(.boot(at))
+            case SHUTDOWN_TIME: out.append(.shutdown(at))
+            default: continue
+            }
+            if boot - at > 120 { break }
+            if case .shutdown = out.last, at <= boot { break }
+        }
+        return out
     }
 }
 
@@ -732,9 +956,9 @@ public enum HelperLinkSnapshot {
     public static let freshSecs: Double = 180
 
     public static func write(connected: Bool?, now: Double, defaults: UserDefaults = .standard) {
-        var record: [String: Any] = ["at": now]
+        var record: [String: Any] = [:]
         if let connected { record["connected"] = connected }
-        defaults.set(record, forKey: defaultsKey)
+        defaults.setStamped(record, forKey: defaultsKey, now: now, freshSecs: freshSecs)
     }
 
     /// `true` or `false` as the app last wrote it; `nil` when there is no record, it is stale, or the app did not know.

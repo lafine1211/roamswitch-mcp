@@ -1,9 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
 // ─────────────────────────────────────────────────────────────────────────────
+import CryptoKit
 import Foundation
 
 /// A log template flagged as anomalous by `LogTemplateAnalyzer.analyze`
@@ -127,7 +128,16 @@ public enum LogTemplateAnalyzer {
         result = replace(hexPointerRegex, in: result, with: "<HEX>")
         result = replace(hexRegex, in: result, with: "<HEX>")
         result = replace(numRegex, in: result, with: "<NUM>")
-        return result
+        return shortened(result)
+    }
+
+    /// 基準に残すひな型の長さの上限。
+    static let maxTemplateLength = 300
+
+    /// 長いひな型は切る。切った先が違うものを同じにしないよう、全体から作った値を後ろに付ける。
+    static func shortened(_ template: String) -> String {
+        guard template.utf8.count > maxTemplateLength, template.count > maxTemplateLength else { return template }
+        return template.prefix(maxTemplateLength) + "…#" + String(format: "%016llx", LogTemplateBaseline.hash(template))
     }
 
     /// A template's own history is used for the frequency check once it has
@@ -199,56 +209,73 @@ public enum LogTemplateAnalyzer {
         return (anomalies, updatedKnown, updatedHistory)
     }
 
-    // MARK: - Baseline persistence (UserDefaults, mirroring PortAnomalyGuard.swift)
+    // MARK: - 基準の保存
     //
-    // The app's own preferences domain (`AppLanguage.sharedDefaults`), not `.standard`: the MCP server's
-    // `audit_security_logs` runs this too, and in that process `.standard` is another domain, so it kept a
-    // baseline of its own apart from the app's scheduled audit.
+    // 置き場所は `~/Library/Application Support/RoamSwitch/log-audit-baseline.json`。アプリの定期監査と MCP サーバーの
+    // `audit_security_logs` が同じものを使う。前の版は、アプリの設定に置いていた。
 
-    private static let knownTemplatesKey = "RoamSwitch.LogTemplateBaseline.KnownTemplatesV1"
-    private static let baselineCapturedKey = "RoamSwitch.LogTemplateBaseline.BaselineCapturedV1"
-    /// New key (frequency history didn't exist in V1) — a host upgrading
-    /// from an older build with no value here just starts learning fresh
-    /// via the `?? [:]` fallback below, no migration needed.
-    private static let frequencyHistoryKey = "RoamSwitch.LogTemplateBaseline.FrequencyHistoryV1"
-    /// The raw text of the most recent log message fed into `analyze` on
-    /// the previous run. `ScheduledLogAuditGuard`'s scan interval and audit
-    /// window are the same length (1 hour each), so consecutive scheduled
-    /// runs nearly abut rather than deliberately double-overlapping like
-    /// the Linux daemons' rounded-up window — but the very first kickoff
-    /// scan (10s after enabling) landing close to the first regular-interval
-    /// scan, or any timer drift across a sleep/wake cycle, can still
-    /// re-present the same historical burst inside two consecutive windows.
-    /// Left unfiltered, that burst gets re-counted into the frequency
-    /// baseline and re-alerted every time it's still in view — mirrors
-    /// `LogTemplateBaseline::last_processed_line` in roamswitch-linux's
-    /// `log_auditor.rs`, found 2026-09-10 from the same failure mode
-    /// observed live on the Linux side first.
-    private static let lastProcessedMessageKey = "RoamSwitch.LogTemplateBaseline.LastProcessedMessageV1"
+    static func filePath(defaults: UserDefaults? = nil) -> String { MovedRecord.path("log-audit-baseline.json", defaults: defaults) }
 
-    public static func loadBaseline(defaults: UserDefaults? = nil) -> (known: Set<String>, captured: Bool, frequencyHistory: [String: TemplateFrequencyStats], lastProcessedMessage: String?) {
-        let store = defaults ?? AppLanguage.sharedDefaults
-        let captured = store.bool(forKey: baselineCapturedKey)
-        // A stored baseline that cannot be read is copied to `<key>.unreadable` (and marked) before the next save.
-        let known = Set(StoredRecordHealth.load([String].self, key: knownTemplatesKey, defaults: store,
-                                                record: .logTemplateBaseline).value(or: []))
-        let history = StoredRecordHealth.load([String: TemplateFrequencyStats].self, key: frequencyHistoryKey, defaults: store,
-                                              record: .logTemplateBaseline).value(or: [:])
-        let lastProcessedMessage = store.string(forKey: lastProcessedMessageKey)
-        return (known, captured, history, lastProcessedMessage)
+    /// 前の版が使っていた、設定の中の場所。
+    enum OldKey {
+        static let known = "RoamSwitch.LogTemplateBaseline.KnownTemplatesV1"
+        static let captured = "RoamSwitch.LogTemplateBaseline.BaselineCapturedV1"
+        static let history = "RoamSwitch.LogTemplateBaseline.FrequencyHistoryV1"
+        static let last = "RoamSwitch.LogTemplateBaseline.LastProcessedMessageV1"
+        static let all = [known, history, last, captured]
     }
 
-    public static func saveBaseline(known: Set<String>, frequencyHistory: [String: TemplateFrequencyStats], lastProcessedMessage: String?, defaults: UserDefaults? = nil) {
-        let store = defaults ?? AppLanguage.sharedDefaults
-        if let data = try? JSONEncoder().encode(Array(known)) {
-            store.set(data, forKey: knownTemplatesKey)
+    private static func readFile(_ path: String) -> StoredRecordRead<LogTemplateBaseline> {
+        switch MovedRecord.read(path) {
+        case .missing: return .missing
+        case .unreadable(let why): return .unreadable(why)
+        case .loaded(let data): return (try? JSONDecoder().decode(LogTemplateBaseline.self, from: data)).map { .loaded($0) } ?? .unreadable(.corrupt)
         }
-        if let data = try? JSONEncoder().encode(frequencyHistory) {
-            store.set(data, forKey: frequencyHistoryKey)
-        }
-        store.set(true, forKey: baselineCapturedKey)
-        if let lastProcessedMessage {
-            store.set(lastProcessedMessage, forKey: lastProcessedMessageKey)
+    }
+
+    /// 前の版の基準。ないときは nil。`unreadable`: 読めなかった値の場所。
+    private static func readOld(_ d: UserDefaults) -> (baseline: LogTemplateBaseline, unreadable: [String])? {
+        guard OldKey.all.contains(where: { d.object(forKey: $0) != nil }) else { return nil }
+        let known = StoredRecordDefaults.peek([String].self, key: OldKey.known, defaults: d)
+        let history = StoredRecordDefaults.peek([String: TemplateFrequencyStats].self, key: OldKey.history, defaults: d)
+        var b = LogTemplateBaseline()
+        let stats = history.value(or: [:])
+        b.absorb(old: known.value(or: []), history: stats)
+        // 覚えたものが残っていなければ、学び直す。全部を「初めて見る」と扱わない。
+        b.captured = d.bool(forKey: OldKey.captured) && !b.isEmpty
+        b.lastProcessed = d.string(forKey: OldKey.last).map(LogTemplateBaseline.cursor)
+        return (b, (known.isUnreadable ? [OldKey.known] : []) + (history.isUnreadable ? [OldKey.history] : []))
+    }
+
+    /// まだ移していない前の版の基準があれば、合わせて返す。
+    static func loadBaseline(defaults: UserDefaults? = nil) -> LogTemplateBaseline {
+        let file = readFile(filePath(defaults: defaults)), old = readOld(defaults ?? AppLanguage.sharedDefaults)
+        if file.isUnreadable || old?.unreadable.isEmpty == false { StoredRecordHealth.set(.logTemplateBaseline, unreadable: true) }
+        guard let old else { return file.value(or: LogTemplateBaseline()) }
+        guard case .loaded(var now) = file else { return old.baseline }
+        now.absorb(old.baseline)
+        return now
+    }
+
+    /// 書いたものを読み直し、同じと確かめてから、前の版の値を設定から消す。
+    @discardableResult
+    static func saveBaseline(_ baseline: LogTemplateBaseline, defaults: UserDefaults? = nil) -> Bool {
+        let d = defaults ?? AppLanguage.sharedDefaults, path = filePath(defaults: defaults)
+        if readFile(path).isUnreadable, !StoredRecordFile.setAside(path, maxBytes: MovedRecord.maxFileBytes) { return false }
+        let old = readOld(d)
+        guard let data = try? JSONEncoder().encode(baseline), MovedRecord.write(data, to: path, sync: old != nil) else { return false }
+        guard let old, case .loaded(let back) = MovedRecord.read(path), back == data else { return true }
+        for key in old.unreadable where !MovedRecord.moveAside(key: key, defaults: d, path: path) { return true }
+        for key in OldKey.all { d.removeObject(forKey: key) }
+        return true
+    }
+
+    /// アプリの起動時に、前の版の基準を移す。次の監査を待たない。
+    static func moveOldBaseline(defaults: UserDefaults? = nil) {
+        let d = defaults ?? AppLanguage.sharedDefaults
+        guard OldKey.all.contains(where: { d.object(forKey: $0) != nil }) else { return }
+        AtomicFile.withLock(AtomicFile.preferencesLockPath("log-audit-baseline"), waitingUpTo: 10) { locked in
+            if locked { saveBaseline(loadBaseline(defaults: defaults), defaults: defaults) }
         }
     }
 
@@ -266,5 +293,105 @@ public enum LogTemplateAnalyzer {
             return chronological
         }
         return Array(chronological[(idx + 1)...])
+    }
+}
+
+/// ログのひな型の基準。くわしく覚えるのは最近見たものだけにし、上限を超えた分は「見たことがある」という印だけを残す。
+struct LogTemplateBaseline: Equatable, Codable {
+    struct Entry: Equatable, Codable {
+        var stats: TemplateFrequencyStats
+        /// 最後に見た時刻(1970 年からの秒)。前の版から移したものは 0。
+        var seen: Int64
+    }
+
+    static let maxEntries = 5_000
+    static let maxOlder = 50_000
+
+    var captured = false
+    /// 前回どこまで調べたか(`cursor`)。
+    var lastProcessed: String?
+    private(set) var entries: [String: Entry] = [:]
+    /// くわしい記録を捨てたひな型の印。古い順。ここからも消えたものは、次に出たとき「初めて見る」になる(見逃すほうには倒れない)。
+    private(set) var older: [UInt64] = []
+
+    var isEmpty: Bool { entries.isEmpty && older.isEmpty }
+    var history: [String: TemplateFrequencyStats] { entries.mapValues(\.stats) }
+
+    static func hash(_ s: String) -> UInt64 { SHA256.hash(data: Data(s.utf8)).prefix(8).reduce(0) { $0 << 8 | UInt64($1) } }
+
+    /// 比べるためだけに残すので、長い行は切る。
+    static func cursor(_ message: String) -> String {
+        message.utf8.count <= 1_000 ? message : String(message.prefix(200)) + "…#" + String(format: "%016llx", hash(message))
+    }
+
+    /// `templates` のうち、見たことがあるもの。
+    func known(among templates: some Sequence<String>) -> Set<String> {
+        let old = Set(older)
+        return Set(templates.filter { entries[$0] != nil || old.contains(Self.hash($0)) })
+    }
+
+    /// 1 回の監査で見たひな型を覚える。
+    mutating func learn(_ seen: some Sequence<String>, stats: [String: TemplateFrequencyStats], now: Int64) {
+        var back: Set<UInt64> = []
+        for t in seen {
+            if entries[t] == nil { back.insert(Self.hash(t)) }
+            entries[t] = Entry(stats: stats[t] ?? TemplateFrequencyStats(), seen: now)
+        }
+        if !back.isEmpty { older.removeAll(where: back.contains) }
+        trim()
+    }
+
+    /// 前の版の一覧を加える。
+    mutating func absorb(old known: [String], history: [String: TemplateFrequencyStats]) {
+        for t in Set(known).union(history.keys) {
+            let key = LogTemplateAnalyzer.shortened(t)
+            if entries[key] == nil { entries[key] = Entry(stats: history[t] ?? TemplateFrequencyStats(), seen: 0) }
+        }
+        trim()
+    }
+
+    /// 前の版から移しきれていない基準を加える。両方にあれば、自分のものを残す。
+    mutating func absorb(_ old: LogTemplateBaseline) {
+        for (t, e) in old.entries where entries[t] == nil { entries[t] = e }
+        let have = Set(older).union(entries.keys.map(Self.hash))
+        older = old.older.filter { !have.contains($0) } + older
+        captured = captured || old.captured
+        lastProcessed = lastProcessed ?? old.lastProcessed
+        trim()
+    }
+
+    /// 長く見ていないもの、同じなら見た回数の少ないものから、くわしい記録を捨てる。
+    private mutating func trim() {
+        if entries.count > Self.maxEntries {
+            let order = entries.sorted { ($0.value.seen, $0.value.stats.observations, $0.key) < ($1.value.seen, $1.value.stats.observations, $1.key) }
+            for (t, _) in order.prefix(entries.count - Self.maxEntries) {
+                entries[t] = nil
+                older.append(Self.hash(t))
+            }
+        }
+        if older.count > Self.maxOlder { older.removeFirst(older.count - Self.maxOlder) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case captured, lastProcessed, entries, older }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        captured = try c.decode(Bool.self, forKey: .captured)
+        lastProcessed = try c.decodeIfPresent(String.self, forKey: .lastProcessed)
+        entries = try c.decode([String: Entry].self, forKey: .entries)
+        let raw = try c.decode(Data.self, forKey: .older)
+        guard raw.count % 8 == 0 else { throw DecodingError.dataCorruptedError(forKey: .older, in: c, debugDescription: "length") }
+        older = raw.withUnsafeBytes { p in (0..<raw.count / 8).map { UInt64(littleEndian: p.loadUnaligned(fromByteOffset: $0 * 8, as: UInt64.self)) } }
+        trim()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(captured, forKey: .captured)
+        try c.encodeIfPresent(lastProcessed, forKey: .lastProcessed)
+        try c.encode(entries, forKey: .entries)
+        try c.encode(older.map(\.littleEndian).withUnsafeBytes { Data($0) }, forKey: .older)
     }
 }

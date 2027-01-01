@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -31,7 +31,7 @@ enum PackageCveScriptScan {
         /// information only, not a verdict. Many legitimate postinstall
         /// scripts (native module builds, telemetry opt-outs) also match.
         let isDangerPattern: Bool
-        /// Which pattern in `dangerPatterns` matched (e.g. "curl | sh"),
+        /// Which pattern in `matchedDangerPatternLabel` matched (e.g. "curl | sh"),
         /// or nil when `isDangerPattern` is false. Exported/displayed
         /// alongside `isDangerPattern` so a reviewer sees *what* looked
         /// risky, not just a bare true/false.
@@ -50,27 +50,108 @@ enum PackageCveScriptScan {
 
     static let lifecycleScriptNames: [String] = ["preinstall", "install", "postinstall", "prepare"]
 
-    /// Reference-only heuristic patterns, never treated as a definitive
-    /// verdict — see this type's doc comment.
-    private static let dangerPatterns: [(label: String, regex: NSRegularExpression)] = [
-        ("curl | sh", #"curl[^|]*\|\s*(sudo\s+)?(sh|bash)\b"#),
-        ("wget | sh", #"wget[^|]*\|\s*(sudo\s+)?(sh|bash)\b"#),
-        ("eval()", #"\beval\s*\("#),
-        ("base64 decode", #"base64\s+(-d|--decode)\b"#),
-        ("node -e (inline eval)", #"\bnode\s+-e\b"#),
-    ].compactMap { label, pattern in
-        (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])).map { (label, $0) }
+    // 参考用の形は目安で、判定の結論ではない(この型の説明を参照)。
+
+    private static func isWord(_ s: Unicode.Scalar) -> Bool { LinearPattern.isWord(s) }
+    private static func isIgnored(_ s: Unicode.Scalar) -> Bool { LinearPattern.isIgnored(s) }
+    private static func isSpace(_ s: Unicode.Scalar) -> Bool { LinearPattern.isSpace(s) }
+    /// 大文字小文字を区別しない比較。ASCII のほか、`ſ`(U+017F)は `s` と同じ。
+    private static func fold(_ s: Unicode.Scalar) -> UInt32 {
+        let v = s.value
+        if v >= 65 && v <= 90 { return v + 32 }
+        if v == 0x17F { return 0x73 }
+        return v
     }
 
     static func matchesDangerPattern(_ command: String) -> Bool {
         matchedDangerPatternLabel(command) != nil
     }
 
-    /// The label of the first `dangerPatterns` entry matching `command`,
-    /// or nil if none match.
+    /// 参考用の形のうち、最初に当てはまるものの名前(順は curl、wget、eval、base64、node)。大文字と小文字は区別しない。
+    /// どの形も前から 1 回だけ読むので、長い命令でも時間は長さに比例する。
     static func matchedDangerPatternLabel(_ command: String) -> String? {
-        let range = NSRange(command.startIndex..<command.endIndex, in: command)
-        return dangerPatterns.first { $0.regex.firstMatch(in: command, range: range) != nil }?.label
+        let c = Array(command.unicodeScalars)
+        let n = c.count
+
+        /// `i` から `lit`(小文字の ASCII)があれば、その次の位置。
+        func word(_ lit: String, at i: Int) -> Int? {
+            var k = i
+            for u in lit.unicodeScalars {
+                guard k < n, fold(c[k]) == u.value else { return nil }
+                k += 1
+            }
+            return k
+        }
+        func skipSpaces(_ i: Int) -> Int {
+            var k = i
+            while k < n, isSpace(c[k]) { k += 1 }
+            return k
+        }
+        /// 語の文字で終わった直後の `\b`。
+        func endBoundary(_ i: Int) -> Bool {
+            i >= n || (!isIgnored(c[i]) && !isWord(c[i]))
+        }
+        /// 語の文字で始まる直前の `\b`。
+        func startBoundary(_ i: Int) -> Bool {
+            var k = i - 1
+            while k >= 0, isIgnored(c[k]) { k -= 1 }
+            return k < 0 || !isWord(c[k])
+        }
+        func shellEnds(_ i: Int) -> Bool {
+            if let e = word("sh", at: i), endBoundary(e) { return true }
+            if let e = word("bash", at: i), endBoundary(e) { return true }
+            return false
+        }
+        /// `tool[^|]*\|\s*(sudo\s+)?(sh|bash)\b`
+        func pipeToShell(_ tool: String) -> Bool {
+            var seen = false   // 直前の `|` より後ろに tool があった
+            var i = 0
+            while i < n {
+                if c[i] == "|" {
+                    if seen {
+                        let k = skipSpaces(i + 1)
+                        if shellEnds(k) { return true }
+                        if let s = word("sudo", at: k) {
+                            let m = skipSpaces(s)
+                            if m > s, shellEnds(m) { return true }
+                        }
+                    }
+                    seen = false
+                } else if !seen, word(tool, at: i) != nil {
+                    seen = true
+                }
+                i += 1
+            }
+            return false
+        }
+        func any(_ test: (Int) -> Bool) -> Bool {
+            var i = 0
+            while i < n { if test(i) { return true }; i += 1 }
+            return false
+        }
+
+        if pipeToShell("curl") { return "curl | sh" }
+        if pipeToShell("wget") { return "wget | sh" }
+        if any({ i in
+            guard let e = word("eval", at: i), startBoundary(i) else { return false }
+            let k = skipSpaces(e)
+            return k < n && c[k] == "("
+        }) { return "eval()" }
+        if any({ i in
+            guard let e = word("base64", at: i) else { return false }
+            let k = skipSpaces(e)
+            guard k > e else { return false }
+            if let d = word("-d", at: k), endBoundary(d) { return true }
+            if let d = word("--decode", at: k), endBoundary(d) { return true }
+            return false
+        }) { return "base64 decode" }
+        if any({ i in
+            guard let e = word("node", at: i), startBoundary(i) else { return false }
+            let k = skipSpaces(e)
+            guard k > e, let f = word("-e", at: k) else { return false }
+            return endBoundary(f)
+        }) { return "node -e (inline eval)" }
+        return nil
     }
 
     private static let skipDirNames: Set<String> =
@@ -85,20 +166,27 @@ enum PackageCveScriptScan {
     /// (`SafeScanFS`); `root` is set by the recursion, callers omit it.
     static func scanWatchedFolder(_ folder: URL, maxDepth: Int, root: String? = nil) -> [Finding] {
         var out: [Finding] = []
-        guard let base = SafeScanFS.canonicalPath(folder.path) else { return out }
+        forEachPackage(in: folder, maxDepth: maxDepth, root: root) { dir, name, scope in
+            out.append(contentsOf: extractLifecycleScripts(packageDir: dir, packageName: name, root: scope))
+        }
+        return out
+    }
+
+    /// `folder` の下のすべての `node_modules` について、入っているパッケージのフォルダー、名前、読んでよい範囲を `body` に渡す。
+    private static func forEachPackage(in folder: URL, maxDepth: Int, root: String? = nil, _ body: (String, String, String) -> Void) {
+        guard let base = SafeScanFS.canonicalPath(folder.path) else { return }
         let scopeRoot = root ?? base
         for entry in FolderTreeIndex.children(ofDirectory: base, root: scopeRoot) {
             guard entry.kind == .directory else { continue }
             let entryURL = URL(fileURLWithPath: entry.path)
             if entry.name == "node_modules" {
-                out.append(contentsOf: enumerateLifecycleScripts(inNodeModules: entryURL, root: scopeRoot))
+                packages(inNodeModules: entryURL, root: scopeRoot, body)
                 continue
             }
             if maxDepth > 0, !skipDirNames.contains(entry.name) {
-                out.append(contentsOf: scanWatchedFolder(entryURL, maxDepth: maxDepth - 1, root: scopeRoot))
+                forEachPackage(in: entryURL, maxDepth: maxDepth - 1, root: scopeRoot, body)
             }
         }
-        return out
     }
 
     /// Enumerates lifecycle scripts one level under `node_modules`
@@ -110,26 +198,30 @@ enum PackageCveScriptScan {
     /// resolves inside the scan root.
     static func enumerateLifecycleScripts(inNodeModules nodeModulesURL: URL, root: String? = nil) -> [Finding] {
         var out: [Finding] = []
-        guard let base = SafeScanFS.canonicalPath(nodeModulesURL.path) else { return out }
-        let scopeRoot = root ?? base
-        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot) where entry.kind == .directory {
-            if entry.name.hasPrefix("@") {
-                for scoped in SafeScanFS.children(ofDirectory: entry.path, root: scopeRoot) where scoped.kind == .directory {
-                    out.append(contentsOf: extractLifecycleScripts(
-                        packageDir: scoped.path, packageName: "\(entry.name)/\(scoped.name)", root: scopeRoot
-                    ))
-                }
-            } else {
-                out.append(contentsOf: extractLifecycleScripts(packageDir: entry.path, packageName: entry.name, root: scopeRoot))
-            }
+        packages(inNodeModules: nodeModulesURL, root: root) { dir, name, scope in
+            out.append(contentsOf: extractLifecycleScripts(packageDir: dir, packageName: name, root: scope))
         }
         return out
     }
 
+    private static func packages(inNodeModules nodeModulesURL: URL, root: String?, _ body: (String, String, String) -> Void) {
+        guard let base = SafeScanFS.canonicalPath(nodeModulesURL.path) else { return }
+        let scopeRoot = root ?? base
+        for entry in SafeScanFS.children(ofDirectory: base, root: scopeRoot) where entry.kind == .directory {
+            if entry.name.hasPrefix("@") {
+                for scoped in SafeScanFS.children(ofDirectory: entry.path, root: scopeRoot) where scoped.kind == .directory {
+                    body(scoped.path, "\(entry.name)/\(scoped.name)", scopeRoot)
+                }
+            } else {
+                body(entry.path, entry.name, scopeRoot)
+            }
+        }
+    }
+
     private static func extractLifecycleScripts(packageDir: String, packageName: String, root: String) -> [Finding] {
         // No link-following read: regular file inside the scan root, size-capped.
-        guard let manifest = SafeScanFS.readFile(packageDir + "/package.json", root: root),
-              let obj = try? JSONSerialization.jsonObject(with: manifest.data) as? [String: Any] else { return [] }
+        guard let manifest = SafeScanFS.readFile(packageDir + "/package.json", root: root, countOversize: true),
+              let obj = SafeScanFS.dependencyJSON(manifest.data, path: manifest.path) else { return [] }
         let manifestPath = manifest.path
         let version = (obj["version"] as? String) ?? ""
         guard let scripts = obj["scripts"] as? [String: Any] else { return [] }
@@ -160,6 +252,11 @@ enum PackageCveScriptScan {
 
     static func runScan(watchedFolders: [String]) -> [Finding] {
         var out: [Finding] = []
+        forEachScannedFolder(watchedFolders) { out.append(contentsOf: scanWatchedFolder($0, maxDepth: 6)) }
+        return out
+    }
+
+    private static func forEachScannedFolder(_ watchedFolders: [String], _ body: (URL) -> Void) {
         var seen = Set<String>()
         for folder in watchedFolders.prefix(maxWatchedFolders) {
             // Defence in depth (callers exposed to untrusted input validate against the
@@ -169,9 +266,146 @@ enum PackageCveScriptScan {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue,
                   seen.insert(url.path).inserted else { continue }
-            out.append(contentsOf: scanWatchedFolder(url, maxDepth: 6))
+            body(url)
+        }
+    }
+}
+
+// MARK: - 一覧の並べ方
+
+/// 表示だけの部品で、検知の条件と、確認済みの記録には関わらない。Linux の `install_script_list` と同じ。
+///
+/// npm は、`preinstall` / `install` / `postinstall` を、入れたすべてのパッケージで動かす。`prepare` を動かすのは、自分のプロジェクトへの
+/// リンクと、git から入れたものだけで、レジストリから入れたものでは動かさない。`binding.gyp` があって `install` も `preinstall` もない
+/// パッケージでは、`node-gyp rebuild` を動かす。そこで、動くものを先に、通常は動かないものを後に並べる。どこから入れたか分からない
+/// `prepare` は、動くものとして扱う。
+extension PackageCveScriptScan {
+    struct ScriptList {
+        /// インストール時に動くもの。⚠ の付いたものが先。
+        var runs: [Finding] = []
+        /// 通常は動かないもの(レジストリから入れたパッケージの `prepare`)。
+        var usuallyNotRun: [Finding] = []
+        /// `runs` のうち、`binding.gyp` によるビルド(`runScan` の結果には入っていない)。
+        var implicitBuilds: [Finding] = []
+
+        var all: [Finding] { runs + usuallyNotRun }
+        var isEmpty: Bool { runs.isEmpty && usuallyNotRun.isEmpty }
+
+        /// 一覧の先頭に出す文。`toAccept`: まだ確認済みにしていないものがあるか。
+        func head(toAccept: Bool, localeCode code: String = AppLanguage.activeLocaleCode) -> String {
+            guard !runs.isEmpty else { return loc("インストール時に動くスクリプトはありません。", localeCode: code) }
+            let warned = runs.filter(\.isDangerPattern).count
+            var s = String(format: loc("確かめるのは、インストール時に動く %1$d 件です。⚠ は %2$d 件です。", localeCode: code), runs.count, warned)
+            if toAccept {
+                s += "\n" + String(format: loc("確認したら「%@」を押してください。", localeCode: code), loc("今の状態を確認済みにする", localeCode: code))
+            }
+            return s
+        }
+
+        func runsHeading(localeCode code: String = AppLanguage.activeLocaleCode) -> String {
+            String(format: loc("インストール時に動くもの(%d 件)", localeCode: code), runs.count)
+        }
+
+        func usuallyNotRunHeading(localeCode code: String = AppLanguage.activeLocaleCode) -> String {
+            String(format: loc("通常は動かないもの(%d 件)。レジストリから入れたパッケージの prepare です", localeCode: code), usuallyNotRun.count)
+        }
+    }
+
+    static func list(_ findings: [Finding], watchedFolders: [String]) -> ScriptList {
+        var out = ScriptList()
+        var projects: [String: [String: Bool]] = [:]
+        for f in findings {
+            if f.scriptName == "prepare", isFromRegistry(manifest: f.relativePath, projects: &projects) { out.usuallyNotRun.append(f) } else { out.runs.append(f) }
+        }
+        out.implicitBuilds = implicitBuilds(watchedFolders: watchedFolders)
+        let runs = out.runs + out.implicitBuilds
+        out.runs = runs.filter(\.isDangerPattern) + runs.filter { !$0.isDangerPattern }
+        out.usuallyNotRun = out.usuallyNotRun.filter(\.isDangerPattern) + out.usuallyNotRun.filter { !$0.isDangerPattern }
+        return out
+    }
+
+    /// `binding.gyp` があり、`install` も `preinstall` もないパッケージ。npm が `node-gyp rebuild` を動かす。
+    private static func implicitBuilds(watchedFolders: [String]) -> [Finding] {
+        var out: [Finding] = []
+        forEachScannedFolder(watchedFolders) { url in
+            forEachPackage(in: url, maxDepth: 6) { dir, name, root in
+                guard SafeScanFS.readFile(dir + "/binding.gyp", root: root) != nil,
+                      let manifest = SafeScanFS.readFile(dir + "/package.json", root: root, countOversize: true),
+                      let obj = SafeScanFS.dependencyJSON(manifest.data, path: manifest.path) else { return }
+                let scripts = obj["scripts"] as? [String: Any] ?? [:]
+                guard !["install", "preinstall"].contains(where: { !((scripts[$0] as? String) ?? "").isEmpty }), obj["gypfile"] as? Bool != false else { return }
+                out.append(Finding(packageName: name, packageVersion: (obj["version"] as? String) ?? "", scriptName: "install",
+                                   scriptCommand: "node-gyp rebuild (binding.gyp)", relativePath: manifest.path, isDangerPattern: false, dangerPatternLabel: nil))
+            }
         }
         return out
+    }
+
+    /// レジストリから入れたと確かめられたか。分からなければ偽。`manifest` はリンクをたどった後のパスなので、自分のプロジェクトへの
+    /// リンクは node_modules の外を指す。
+    static func isFromRegistry(manifest: String, projects: inout [String: [String: Bool]]) -> Bool {
+        let parts = (manifest as NSString).deletingLastPathComponent.components(separatedBy: "/")
+        guard let at = parts.lastIndex(of: "node_modules"), at + 1 < parts.count else { return false }
+        let name = parts[(at + 1)...].joined(separator: "/")
+        // pnpm は、レジストリから入れたものを `.pnpm/<名前>@<版>/node_modules/<名前>` に置く。版の所が URL やパスなら、レジストリではない。
+        if at >= 2, parts[at - 2] == ".pnpm" {
+            let prefix = name.replacingOccurrences(of: "/", with: "+") + "@"
+            guard parts[at - 1].hasPrefix(prefix) else { return false }
+            let version = parts[at - 1].dropFirst(prefix.count)
+            return version.first.map { $0.isASCII && $0.isNumber } == true && !version.contains("+++") && !version.contains(":")
+        }
+        let project = parts[..<at].joined(separator: "/")
+        if projects[project] == nil { projects[project] = readLockfiles(project: project) }
+        return projects[project]?[name] ?? false
+    }
+
+    /// 名前 → レジストリから入れたか。npm(新しい形式と古い形式)と yarn(古い形式)の lockfile を読む。
+    private static func readLockfiles(project: String) -> [String: Bool] {
+        for f in ["node_modules/.package-lock.json", "package-lock.json", "npm-shrinkwrap.json"] {
+            guard let file = SafeScanFS.readFile(project + "/" + f, root: project, maxBytes: SafeScanFS.maxLockfileBytes, countOversize: true),
+                  let v = SafeScanFS.dependencyJSON(file.data, path: file.path) else { continue }
+            func origin(_ e: Any) -> Bool {
+                guard let e = e as? [String: Any], e["link"] as? Bool != true, let url = e["resolved"] as? String else { return false }
+                return isRegistryURL(url)
+            }
+            var out: [String: Bool] = [:]
+            for (k, e) in v["packages"] as? [String: Any] ?? [:] where k.hasPrefix("node_modules/") {
+                let name = String(k.dropFirst("node_modules/".count))
+                if !name.contains("node_modules/") { out[name] = origin(e) }
+            }
+            if out.isEmpty { for (k, e) in v["dependencies"] as? [String: Any] ?? [:] { out[k] = origin(e) } }
+            if !out.isEmpty { return out }
+        }
+        guard let data = SafeScanFS.readFile(project + "/yarn.lock", root: project, maxBytes: SafeScanFS.maxLockfileBytes, countOversize: true)?.data else { return [:] }
+        return readYarn(String(decoding: data, as: UTF8.self))
+    }
+
+    /// 同じ名前の版がいくつもあるときは、すべてがレジストリからのときだけ真にする。
+    static func readYarn(_ text: String) -> [String: Bool] {
+        var out: [String: Bool] = [:], names: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            if let c = line.first, c != " ", c != "#", line.hasSuffix(":") {
+                names = line.dropLast().components(separatedBy: ", ").compactMap { spec in
+                    let s = spec.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                    guard let i = s.dropFirst().firstIndex(of: "@") else { return nil }
+                    return String(s[..<i])
+                }
+                for n in names where out[n] == nil { out[n] = true }
+            } else if line.hasPrefix("  resolved ") {
+                let ok = isRegistryURL(line.dropFirst("  resolved ".count).trimmingCharacters(in: CharacterSet(charactersIn: "\"")))
+                for n in names { out[n] = (out[n] ?? true) && ok }
+            } else if line.hasPrefix("  resolution: ") {
+                // 新しい yarn の lockfile は、入れた元の書き方が違う。分からないものとして扱う。
+                return [:]
+            }
+        }
+        return out
+    }
+
+    /// npm のレジストリの配布物の URL(`…/<名前>/-/<名前>-<版>.tgz`)。
+    private static func isRegistryURL(_ url: String) -> Bool {
+        let path = url.prefix { $0 != "#" && $0 != "?" }
+        return (path.hasPrefix("https://") || path.hasPrefix("http://")) && path.contains("/-/") && path.hasSuffix(".tgz")
     }
 }
 
@@ -232,7 +466,7 @@ extension PackageCveScriptScan {
         let scriptName: String?
         /// `high` or `medium`.
         let severity: String
-        /// Label of the risky pattern the command matches, if it does (see `dangerPatterns`).
+        /// Label of the risky pattern the command matches, if it does (see `matchedDangerPatternLabel`).
         let dangerPatternLabel: String?
 
         var id: String { "\(nodeModules)|\(packageName)|\(kind.rawValue)|\(scriptName ?? "")" }
@@ -291,8 +525,8 @@ extension PackageCveScriptScan {
         guard let manifest = SafeScanFS.classify(dir + "/package.json", root: root), manifest.kind == .regularFile else { return nil }
         // 周期・起動時の走査では、印が前回と同じ package.json は、読み直さず前回の版と scripts を使う。
         guard let declared = observedManifestCache.value(forPath: manifest.path, compute: { () -> PersistedManifest? in
-            guard let data = SafeScanFS.readRegularFile(atPath: manifest.path),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            guard let data = SafeScanFS.readRegularFile(atPath: manifest.path, countOversize: true),
+                  let object = SafeScanFS.dependencyJSON(data, path: manifest.path) else { return nil }
             var scripts: [String: String] = [:]
             if let declared = object["scripts"] as? [String: Any] {
                 for name in lifecycleScriptNames {
@@ -493,9 +727,7 @@ extension PackageCveScriptScan {
     // MARK: Storage
 
     static var installBaselineURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
-        return support.appendingPathComponent("RoamSwitch/package_install_baseline.json")
+        return StorePaths.roamSwitch.appendingPathComponent("package_install_baseline.json")
     }
 
     static func loadInstallBaseline(from url: URL = installBaselineURL) -> InstallBaseline? {

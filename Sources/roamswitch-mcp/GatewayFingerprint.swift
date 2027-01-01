@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -15,7 +15,8 @@ enum GatewayFingerprint {
     /// (WireGuard, or a Tailscale exit node) makes `route get default` point at
     /// one of these, which would make RoamSwitch think it left the trusted
     /// network. Fingerprinting must stay anchored to the physical gateway.
-    private static let tunnelPrefixes = ["utun", "ipsec", "ppp", "tap", "wg", "gpd", "tun"]
+    /// The same condition the helper uses to choose where an ARP request may go out (`InterfaceKind`).
+    private static func isTunnel(_ iface: String) -> Bool { InterfaceKind.isTunnel(iface) }
 
     /// Physical link interfaces to probe for a DHCP router, in priority order.
     private static let physicalIfaces = (0..<8).map { "en\($0)" }
@@ -67,22 +68,20 @@ enum GatewayFingerprint {
                 let f = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
                 guard f.count >= 4, f[0] == "default" else { continue }
                 let iface = f.first(where: { $0.rangeOfCharacter(from: .letters) != nil && $0 != "default" && !$0.hasPrefix("link#") && $0 != "UGScg" }) ?? (f.last ?? "")
-                if tunnelPrefixes.contains(where: iface.hasPrefix) || iface.hasPrefix("bridge") { continue }
+                if isTunnel(iface) || iface.hasPrefix("bridge") { continue }
                 let gw = f[1]
                 if gw.contains(".") { return Gateway(ip: gw, interface: iface.isEmpty ? nil : iface) }
             }
         }
         // 4. `route get default` itself, unless it is a tunnel.
-        if let iface = routeIface, tunnelPrefixes.contains(where: iface.hasPrefix) { return nil }
+        if let iface = routeIface, isTunnel(iface) { return nil }
         if let g = routeGateway, !g.isEmpty { return Gateway(ip: g, interface: routeIface) }
         return nil
     }
 
     static func currentGatewayIPAddress() -> String? { currentGateway()?.ip }
 
-    private static func isPhysical(_ iface: String) -> Bool {
-        !iface.isEmpty && !tunnelPrefixes.contains(where: iface.hasPrefix) && !iface.hasPrefix("bridge")
-    }
+    private static func isPhysical(_ iface: String) -> Bool { InterfaceKind.isPhysical(iface) }
 
     /// The DHCP-assigned router of an interface that has an IPv4 address (`ipconfig getoption`).
     private static func dhcpRouter(of iface: String) -> String? {

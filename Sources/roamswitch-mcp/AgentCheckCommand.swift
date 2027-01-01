@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -47,12 +47,12 @@ enum AgentCheckCommand {
             return 2
         }
         var raw = Data()
-        while let chunk = try? FileHandle.standardInput.read(upToCount: 1 << 16), !chunk.isEmpty {
+        while let chunk = autoreleasepool(invoking: { try? FileHandle.standardInput.read(upToCount: 1 << 16) }), !chunk.isEmpty {
             raw.append(chunk)
             if raw.count > maxInput { break }
         }
         guard raw.count <= maxInput,
-              let v = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let v = (try? OutsideJSON.object(with: raw)) as? [String: Any],
               let tool = v["tool_name"] as? String
         else {
             fail(loc("agent-check: 標準入力が PreToolUse フックの JSON ではないため、何も判定していません。呼び出しは止めていません"))

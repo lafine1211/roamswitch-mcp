@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -233,5 +233,22 @@ final class IncidentChainTests: XCTestCase {
         XCTAssertNil(intact.events[0].blindNear)
         XCTAssertNil(intact.events[0].chainBreak)
         XCTAssertEqual(intact.caveats.count, 2)
+    }
+
+    /// 読めなかった記録は、つながっているとも言わない。
+    func testAnUnreadableRecordHasNoChainVerdict() {
+        let p = MCPResponseFormatting.makeIncidentTimelinePayload(events: [], fileState: .unreadable, chain: IncidentChain.verify([]))
+        XCTAssertNil(p.chain)
+        XCTAssertEqual(p.recordFile, "unreadable")
+        XCTAssertNotNil(MCPResponseFormatting.makeIncidentTimelinePayload(events: [], fileState: .missing, chain: IncidentChain.verify([])).chain)
+    }
+
+    func testAStoredLastIncidentThatCannotBeReadIsSaid() {
+        let d = TestScratch.defaults(labelled: "rs-test-\(UUID().uuidString)")!
+        XCTAssertFalse(RuntimeThreatStatusReader.currentStatus(defaults: d).lastIncidentUnreadable)
+        d.set(Data("broken".utf8), forKey: "RoamSwitch.RuntimeThreatContainment.LastIncidentV1")
+        let s = RuntimeThreatStatusReader.currentStatus(defaults: d)
+        XCTAssertNil(s.lastIncident)
+        XCTAssertTrue(s.lastIncidentUnreadable)
     }
 }

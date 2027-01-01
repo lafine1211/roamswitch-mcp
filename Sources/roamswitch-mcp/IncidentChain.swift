@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -233,9 +233,7 @@ public enum IncidentCorrelation {
 
     /// The facts of a running process from the process table (nil once it has ended).
     public static func liveFacts(_ pid: Int32) -> ProcessFacts? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        guard let info = ProcessTableRead.info(pid: pid) else { return nil }
         var pathBuf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let name: String
         if proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count)) > 0 {

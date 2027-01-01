@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -200,10 +200,8 @@ final class DirListingStore: @unchecked Sendable {
 
     static var defaultURL: URL? {
         // 単体試験の中では、利用者の保存先に触らない。
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
-        return support.appendingPathComponent("RoamSwitch/scan_dir_index.json")
+        if StorePaths.isRunningUnitTests { return nil }
+        return StorePaths.roamSwitch.appendingPathComponent("scan_dir_index.json")
     }
 
     /// 試験用。覚えている件数。

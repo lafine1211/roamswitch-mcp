@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -49,6 +49,11 @@ enum OverlayExposure {
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     ]
 
+    /// アプリの中の実行ファイルを、画面のアプリではなくコマンドとして動かす。状態を読むだけで Tailscale.app が開かないように。
+    static func cliEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        base.merging(["TAILSCALE_BE_CLI": "1"]) { $1 }
+    }
+
     static func firstCLIPath(exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String? {
         cliCandidates.first(where: exists)
     }
@@ -79,7 +84,7 @@ enum OverlayExposure {
     /// nil when `ShieldsUp` is not a boolean (the shape is not the one this reads, so nothing is guessed) or
     /// when `AdvertiseRoutes` is present but is not a list of strings.
     static func parsePrefs(_ data: Data) -> Prefs? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let root = (try? OutsideJSON.object(with: data)) as? [String: Any],
               let shields = root["ShieldsUp"] as? Bool else { return nil }
         var routes: [String] = []
         switch root["AdvertiseRoutes"] {
@@ -97,7 +102,7 @@ enum OverlayExposure {
 
     /// `tailscale status --json`: the backend state, nil when the output is not that JSON.
     static func parseBackendState(_ data: Data) -> String? {
-        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["BackendState"] as? String
+        ((try? OutsideJSON.object(with: data)) as? [String: Any])?["BackendState"] as? String
     }
 
     enum TailscaleState: Equatable {
@@ -351,7 +356,7 @@ enum OverlayExposure {
     /// null: the real captures show that when no rule has this device as a destination) are not read as "nothing
     /// is reachable", because an empty answer is also what a control plane sends when it sends no update.
     static func parsePacketFilter(_ data: Data) -> ReceivedRules? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        guard let root = (try? OutsideJSON.object(with: data)) as? [String: Any] else { return nil }
         let a = parseInternalForm(root), b = parseWireForm(root)
         return a == nil && b == nil ? nil : ReceivedRules(internalForm: a, wireForm: b, peerCount: (root["Peers"] as? [Any])?.count)
     }
@@ -505,7 +510,8 @@ enum OverlayExposure {
     /// A command with a time limit, so a Tailscale service that does not answer cannot hold the audit.
     /// nil when it could not start or did not finish in time.
     static func runWithTimeout(_ path: String, _ arguments: [String], timeout: TimeInterval = 5) -> CommandOutput? {
-        guard let r = TimedProcess.run(path, arguments, timeout: timeout, outputLimit: 4 << 20, stderrLimit: 4 << 20, grace: 2),
+        let environment = cliCandidates.contains(path) ? cliEnvironment() : nil
+        guard let r = TimedProcess.run(path, arguments, environment: environment, timeout: timeout, outputLimit: 4 << 20, stderrLimit: 4 << 20, grace: 2),
               !r.timedOut else { return nil }
         return CommandOutput(status: r.status, stdout: r.stdoutText, stderr: r.stderrText)
     }

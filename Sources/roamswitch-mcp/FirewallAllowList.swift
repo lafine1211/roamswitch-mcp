@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -62,22 +62,70 @@ enum FirewallAllowList {
     static let socketfilterfw = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 
     private static var cache: (at: Date, entries: [Entry])?
+    /// 続けて読めなかったときに、すぐ読み直さないための時刻。
+    private static var failedAt: Date?
+    static let retryAfterFailure: TimeInterval = 30
+    private static var refreshing = false
     private static let lock = NSLock()
 
-    /// The current list, read with `socketfilterfw --listapps` (about 20 ms, no root needed) and kept for 30 seconds.
-    /// Empty when the tool cannot be run: the caller then behaves as if there were no list.
-    static func current(maxAge: TimeInterval = 30, runner: CommandRunner = SystemCommand.run) -> [Entry] {
-        lock.lock(); defer { lock.unlock() }
-        if let cache, Date().timeIntervalSince(cache.at) < maxAge { return cache.entries }
+    /// いまの一覧。`socketfilterfw --listapps`(root は不要)で読み、30 秒使う。読めなければ前回の一覧、前回もなければ nil(分からない)。
+    ///
+    /// 画面の処理では、読み終わるのを待たずに前回の一覧を返し、古ければ裏で読み直す。ポートを測るたびに `refresh` で
+    /// 読んでおくので、前回の一覧は、画面に出ているポートの一覧と同じころのもの。一度も読めていないときは、空ではなく nil を返す
+    /// (空を返すと、届くポートを「遮断中」と見せる)。読めなかったすぐあとは、読み直さない。
+    static func current(maxAge: TimeInterval = 30, onMain: Bool = Thread.isMainThread, runner: @escaping CommandRunner = SystemCommand.run) -> [Entry]? {
+        lock.lock()
+        let last = cache, failed = failedAt
+        lock.unlock()
+        if let last, Date().timeIntervalSince(last.at) < maxAge { return last.entries }
+        if let failed, abs(Date().timeIntervalSince(failed)) < retryAfterFailure { return last?.entries }
+        if onMain {
+            refreshInBackground(runner: runner)
+            return last?.entries
+        }
+        return refresh(runner: runner)
+    }
+
+    /// 読み直す。画面の処理の外で呼ぶ。
+    @discardableResult
+    static func refresh(runner: CommandRunner = SystemCommand.run) -> [Entry]? {
+        let started = Date()
         guard let out = runner(socketfilterfw, ["--listapps"]), out.status == 0 else {
-            return cache?.entries ?? []
+            lock.lock(); defer { lock.unlock() }
+            failedAt = Date()
+            return cache?.entries
         }
         let entries = parse(out.stdout)
-        cache = (Date(), entries)
+        lock.lock(); defer { lock.unlock() }
+        failedAt = nil
+        // 先に始めて遅れて終わった読み取りで、新しい一覧を上書きしない。
+        if let cache, cache.at > started { return cache.entries }
+        cache = (started, entries)
         return entries
     }
 
-    static func allowsIncoming(executablePath: String?) -> Bool {
-        allowsIncoming(executablePath: executablePath, entries: current())
+    private static func refreshInBackground(runner: @escaping CommandRunner) {
+        lock.lock()
+        let busy = refreshing
+        refreshing = true
+        lock.unlock()
+        guard !busy else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            refresh(runner: runner)
+            lock.lock()
+            refreshing = false
+            lock.unlock()
+        }
+    }
+
+    /// nil: 一覧を一度も読めておらず、分からない。
+    static func allowsIncoming(executablePath: String?) -> Bool? {
+        current().map { allowsIncoming(executablePath: executablePath, entries: $0) }
+    }
+
+    /// 試験のために、読んだものを忘れる。
+    static func forget() {
+        lock.lock(); defer { lock.unlock() }
+        (cache, failedAt) = (nil, nil)
     }
 }

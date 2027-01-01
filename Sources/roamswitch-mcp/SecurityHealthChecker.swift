@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -42,8 +42,10 @@ public struct SecurityAuditItem: Identifiable, Equatable {
     /// これを最優先して `inconclusive` を返す。値は言語に依存しない理由コード
     /// ("helper_unavailable" / "gateway_unknown" / "no_baseline" / "location_unavailable" / "not_verifiable" / "tool_failed")。
     public let inconclusiveReason: String?
+    /// 確認できない項目に、理由ごとの決まった文より役に立つ案内があれば、その文。画面は、こちらを出す。
+    public let unconfirmedAdvice: String?
 
-    public init(category: String, title: String, isPassed: Bool, statusText: String, detail: String, recommendation: String, settingsURL: String?, isApplicable: Bool = true, checkId: String = "", cisControlID: String? = nil, nistCsfCategories: [String] = [], inconclusiveReason: String? = nil) {
+    public init(category: String, title: String, isPassed: Bool, statusText: String, detail: String, recommendation: String, settingsURL: String?, isApplicable: Bool = true, checkId: String = "", cisControlID: String? = nil, nistCsfCategories: [String] = [], inconclusiveReason: String? = nil, unconfirmedAdvice: String? = nil) {
         self.category = category
         self.title = title
         self.isPassed = isPassed
@@ -56,6 +58,7 @@ public struct SecurityAuditItem: Identifiable, Equatable {
         self.cisControlID = cisControlID
         self.nistCsfCategories = nistCsfCategories
         self.inconclusiveReason = inconclusiveReason
+        self.unconfirmedAdvice = inconclusiveReason == nil ? nil : unconfirmedAdvice
     }
 }
 
@@ -259,6 +262,13 @@ public struct SecurityHealthStatus: Equatable {
     }
 }
 
+extension SecurityHealthStatus {
+    /// まだ一度も測っていない状態。どの項目も「有効」とも「無効」とも言わない。
+    static let notYetMeasured = SecurityHealthStatus(
+        isFileVaultEnabled: false, isSIPEnabled: false, isGatekeeperEnabled: false, isAutoUpdateEnabled: false, isXProtectActive: false,
+        unmeasuredCheckIds: ["luks_encryption", "lsm_active", "gatekeeper_app_verification", "auto_security_updates"])
+}
+
 public struct ComprehensiveSecurityReport: Equatable {
     public let score: Int
     public let grade: String
@@ -269,6 +279,14 @@ public struct ComprehensiveSecurityReport: Equatable {
 }
 
 final class SecurityHealthChecker {
+    static let closePortKey = "不要な開発サーバーを停止するか、メニュー「ポート・デバイス監視」→「外部公開ポート」でそのポートを開き、「🛡️ セキュリティ脆弱性診断…」→「外部から隔離する」を選ぶか(TCP だけです)、ファイアウォールを有効にしてください。"
+
+    /// 外から届くポートへの助言。隔離できる TCP のポートの助言を先に見る。
+    static func exposedAdvice(_ reached: [ListeningPortInfo], rules: PortReach.Rules) -> String {
+        let ordered = reached.filter(PortReach.canIsolate) + reached.filter { !PortReach.canIsolate($0) }
+        return ordered.lazy.compactMap { PortReach.of($0, rules).advice(for: $0) }.first ?? loc(closePortKey)
+    }
+
     static let shared = SecurityHealthChecker()
 
     /// 外部コマンドの実行(テストでは偽の出力を返すものを差し込む)と、sshd_config の読み取り元。
@@ -315,6 +333,8 @@ final class SecurityHealthChecker {
     func generateComprehensiveReport(
         wifiInfo: WiFiInfo,
         arpStatus: ARPMonitorStatus,
+        /// なりすましが理由の隔離。別のプロセス(MCP)では分からないので `.none`。
+        arpIsolation: ARPIsolation = .none,
         /// `nil` = ポート一覧を取得できなかった(`lsof` の失敗)。`[]`(= 本当に待ち受けなし)とは別物で、
         /// 「公開ポートなし (安全)」とは決して表示せず、対象外+測定不能として扱う。
         listeningPorts: [ListeningPortInfo]?,
@@ -328,13 +348,8 @@ final class SecurityHealthChecker {
         /// read here so this stays a pure function of its inputs, matching
         /// the other pre-fetched parameters.
         gatewayARPLockEnabled: Bool = false,
-        /// `DevServerIsolator.shared.isolatedPorts` — a port the user (or
-        /// `PortAnomalyGuard`'s auto-isolation) already pf-blocked is not a
-        /// real exposure, the same distinction Linux RoamSwitch's
-        /// `PortScanner::scan_ports` already makes via `is_isolated`. Passed
-        /// in rather than read here for the same pure-function reason as
-        /// `gatewayARPLockEnabled` above — `DevServerIsolator` is `@MainActor`.
-        isolatedDevPorts: Set<Int> = [],
+        /// いま効いている受信の規則。`nil` なら、`activeSecurityLevel` だけで決める。どのポートに外から届くかは `PortReach` が決める。
+        portRules: PortReach.Rules? = nil,
         /// Wi-Fiインターフェースはあるが SSID を解決できなかった(位置情報の権限が無い CLI/MCP プロセスなど)。
         /// 「未接続」と「読めなかった」を区別できないので、Wi-Fi暗号化強度は `verify_security_findings` で inconclusive になる。
         wifiReadingUnreliable: Bool = false,
@@ -492,22 +507,21 @@ final class SecurityHealthChecker {
             inconclusiveReason: wifiReadingUnreliable ? "location_unavailable" : nil
         ))
 
-        let isARPPassed = !arpStatus.isSpoofingDetected
-        // 疑いを検知していればそれが答え。検知していないときだけ「ゲートウェイ不明」「比較対象の履歴なし」が
-        // 「正常」の根拠にならない(= 監視が何も比べていない)ことを明示する。
-        let arpInconclusiveReason: String? = arpStatus.isSpoofingDetected ? nil
-            : (!arpStatus.gatewayKnown ? "gateway_unknown" : (!arpStatus.hadBaseline ? "no_baseline" : nil))
+        // 確かめられていないときは「正常」とも「兆候はない」とも書かない。
+        let arp = arpStatus.shown(isolation: arpIsolation)
+        let isARPPassed = !arp.warns
         items.append(SecurityAuditItem(
             category: loc("ネットワーク防御"),
             title: loc("ARP スプーフィング監視 (中間者攻撃)"),
             isPassed: isARPPassed,
-            statusText: isARPPassed ? loc("正常 (盗聴未検知)") : loc("⚠️ スプーフィング疑い検知"),
+            statusText: arp.unconfirmedReason != nil || arpIsolation != .none ? arp.text : (isARPPassed ? loc("正常 (盗聴未検知)") : loc("⚠️ スプーフィング疑い検知")),
             detail: loc("同一LAN内の悪意ある端末がルーターになりすまして通信を盗聴・改ざんする中間者攻撃（MitM）を監視します。"),
-            recommendation: isARPPassed ? loc("中間者攻撃の兆候はありません。") : loc("直ちにネットワークから切断し、信頼できる接続に変更してください。"),
+            recommendation: arp.advice ?? loc("中間者攻撃の兆候はありません。"),
             settingsURL: nil,
             checkId: "arp_spoof_monitor",
             nistCsfCategories: ["DE.CM-01"],
-            inconclusiveReason: arpInconclusiveReason
+            inconclusiveReason: arp.unconfirmedReason,
+            unconfirmedAdvice: arp.advice
         ))
 
         items.append(SecurityAuditItem(
@@ -565,7 +579,7 @@ final class SecurityHealthChecker {
             detail: (sudoAuditDetail.map { loc("パスワード無しでsudo実行を許可する`NOPASSWD`設定が見つかりました:\n") + $0 })
                 ?? loc("`/etc/sudoers`・`/etc/sudoers.d/`にパスワード無しでroot権限昇格を許可する`NOPASSWD`設定が無いかを監査します。悪意あるインストーラーやマルウェアがこの設定を悪用すると、パスワード入力なしに任意のroot操作が可能になります。"),
             recommendation: sudoAudit == false
-                ? loc("心当たりのない`NOPASSWD`設定があれば、`sudo visudo`で削除してください。")
+                ? loc("心当たりのない`NOPASSWD`設定があれば、削除してください。`/etc/sudoers`の設定は`sudo visudo`、`/etc/sudoers.d/`の中のファイルの設定は`sudo visudo -f /etc/sudoers.d/ファイル名`で開きます。")
                 : loc("設定は万全です。"),
             settingsURL: nil,
             isApplicable: sudoAudit != nil,
@@ -578,33 +592,37 @@ final class SecurityHealthChecker {
         items.append(AgentCredentialFileCheck.item(AgentCredentialFileCheck.scan()))
 
         // MARK: - 3. Services & Ports (サービス・ポート露出)
-        // A port `DevServerIsolator`(またはその自動検知の`PortAnomalyGuard`)が
-        // 既にpfでブロック済みの場合、外部到達不能なので露出として数えない —
-        // Linux版`PortScanner::scan_ports`の`is_isolated`除外と同じ扱い。
-        let exposedCount = (listeningPorts ?? []).filter { $0.isGloballyExposed && !isolatedDevPorts.contains($0.port) }.count
+        let rules = portRules ?? PortReach.Rules(blockAll: activeSecurityLevel.firewallBlockAll)
+        let reached = (listeningPorts ?? []).filter { $0.isGloballyExposed && PortReach.of($0, rules).isReachable }
+        let unsure = (listeningPorts ?? []).filter { $0.isGloballyExposed && PortReach.of($0, rules) == .unknown }
+        let exposedCount = reached.count
         let portsMeasured = listeningPorts != nil
-        let isPortPassed = exposedCount == 0 || activeSecurityLevel.firewallBlockAll
+        let isPortPassed = reached.isEmpty && unsure.isEmpty
         let portStatusStr: String
         if !portsMeasured {
             // 測れなかったものを「公開ポートなし (安全)」と言わない。ファイアウォールが全遮断中でも、一覧が無い以上
             // この項目は判定できない(遮断中の文言は一覧の有無と無関係に正しいが、合否の根拠にはならない)。
-            portStatusStr = portListNotMeasuredYet ? loc("まだ測定していません") : loc("測定できませんでした (lsof の実行に失敗)")
+            portStatusStr = portListNotMeasuredYet ? loc("まだ測定していません") : loc("測定できませんでした")
         } else {
-            portStatusStr = activeSecurityLevel.firewallBlockAll ? loc("🛡️ ファイアウォール遮断中 (安全)") : (exposedCount == 0 ? loc("公開ポートなし (安全)") : locFormat("⚠️ %d個のポートが露出中", exposedCount))
+            portStatusStr = exposedCount > 0 ? locFormat("⚠️ %d個のポートが露出中", exposedCount)
+                : !unsure.isEmpty ? PortReach.unknown.statusText
+                : (activeSecurityLevel.firewallBlockAll ? loc("🛡️ ファイアウォール遮断中 (安全)") : loc("公開ポートなし (安全)"))
         }
         items.append(SecurityAuditItem(
             category: loc("サービス・ポート露出"),
             title: loc("外部公開ポート"),
             isPassed: portsMeasured && isPortPassed,
             statusText: portStatusStr,
-            detail: loc("外部からの接続を待ち受けているTCP/UDPポートを検査します。ファイアウォール有効時は全ポートが保護されます。"),
-            recommendation: !portsMeasured ? (portListNotMeasuredYet ? loc("診断の完了後にもう一度確認してください。") : loc("lsof を実行できる状態で、もう一度確認してください。")) : (isPortPassed ? loc("外部からの不正アクセスは遮断されています。") : loc("不要な開発サーバーを停止するか、Dev Server Isolatorでそのポートを個別に遮断するか、ファイアウォールを有効にしてください。")),
+            detail: loc("外部からの接続を待ち受けているTCP/UDPポートを検査します。ファイアウォールが外からの受信を止めていても、許可リストにあるアプリのポートには接続できます。"),
+            recommendation: !portsMeasured ? (portListNotMeasuredYet ? loc("診断の完了後にもう一度確認してください。") : loc("もう一度診断してください。続くときは、Macを再起動してください。")) : (isPortPassed ? loc("外部からの不正アクセスは遮断されています。") : Self.exposedAdvice(reached + unsure, rules: rules)),
             settingsURL: nil,
             isApplicable: portsMeasured,
             checkId: "exposed_ports",
             cisControlID: "4.4",
             nistCsfCategories: ["DE.CM-01"],
-            inconclusiveReason: portsMeasured ? nil : (portListNotMeasuredYet ? "not_measured" : "tool_failed")
+            // 届くポートがなく、許可リストを読めずに確かめられないポートだけがあるときは、失敗ではなく「確認できない」。
+            inconclusiveReason: portsMeasured ? (reached.isEmpty && !unsure.isEmpty ? "tool_failed" : nil) : (portListNotMeasuredYet ? "not_measured" : "tool_failed"),
+            unconfirmedAdvice: portsMeasured && !unsure.isEmpty ? Self.exposedAdvice(unsure, rules: rules) : nil
         ))
 
         items.append(overlayExposureItem(listeningPorts: listeningPorts, portListNotMeasuredYet: portListNotMeasuredYet))
@@ -652,14 +670,15 @@ final class SecurityHealthChecker {
             default: return "Quad9"
             }
         }()
-        let dnsStatusStr = isDNSGuardEnabled ? String(format: loc("保護中 (%@)"), dnsProviderName) : loc("停止中 (手動無効化)")
+        let dnsDisplay = SecureDNSDisplay(enabled: isDNSGuardEnabled, pro: defaults.bool(forKey: "RoamSwitch.IsProCache"),
+                                          state: SecureDNSReach.read(defaults: defaults, now: Date().timeIntervalSince1970)?.state)
         items.append(SecurityAuditItem(
             category: loc("マルウェア・ダウンロード保護"),
             title: loc("DNS脅威保護 (悪質サイト・C2遮断)"),
             isPassed: isDNSGuardEnabled,
-            statusText: dnsStatusStr,
+            statusText: dnsDisplay.auditStatus(provider: dnsProviderName),
             detail: loc("マルウェアのC2サーバー、ランサムウェア配布ドメイン、フィッシング詐欺サイトへの名前解決をDNSレイヤーで未然に遮断します。"),
-            recommendation: isDNSGuardEnabled ? loc("DNS脅威保護は正常に構成されています。") : loc("公衆Wi-Fi接続時はメニューバーよりDNS脅威保護を有効にしてください。"),
+            recommendation: dnsDisplay.auditAdvice,
             settingsURL: nil,
             checkId: "dns_threat_guard",
             cisControlID: "9.2",
@@ -669,17 +688,22 @@ final class SecurityHealthChecker {
         // Check Safari Fraud Warning via CFPreferences
         let safariDomain = "com.apple.Safari" as CFString
         let safariKey = "WarnAboutFraudulentWebsites" as CFString
-        let isSafariFraudActive = (CFPreferencesCopyAppValue(safariKey, safariDomain) as? Bool) ?? true
+        // 値を読めないことがある(Safari の設定はほかのアプリから見えない場所にある)。読めないときは「有効」と決めつけない。
+        let safariFraudSetting = CFPreferencesCopyAppValue(safariKey, safariDomain) as? Bool
+        let isSafariFraudActive = safariFraudSetting ?? false
         items.append(SecurityAuditItem(
             category: loc("マルウェア・ダウンロード保護"),
             title: loc("フィッシング・悪質リンク保護 (Safari & LinkAuditor)"),
             isPassed: isSafariFraudActive,
-            statusText: isSafariFraudActive ? loc("有効 (詐欺サイト警告・リンク診断)") : loc("警告無効"),
+            statusText: safariFraudSetting == nil ? loc("確認できません") : (isSafariFraudActive ? loc("有効 (詐欺サイト警告・リンク診断)") : loc("警告無効")),
             detail: loc("Safariの詐欺Webサイト警告機能およびRoamSwitchリンク安全性診断により、巧妙なフィッシングURLやUnicode偽装ドメインを遮断・解析します。"),
-            recommendation: isSafariFraudActive ? loc("ブラウザおよびリンク保護は万全です。") : loc("Safari > 設定 > セキュリティから「詐欺Webサイト警告」をオンにしてください。"),
+            recommendation: safariFraudSetting == nil ? loc("Safari の設定を読めないため、有効かどうかを確認できません。Safari を使う場合は、Safari の「設定」→「セキュリティ」で「詐欺Webサイトを訪問したときに警告」がオンになっているか確かめてください。")
+                : isSafariFraudActive ? loc("ブラウザおよびリンク保護は万全です。") : loc("Safari > 設定 > セキュリティから「詐欺Webサイト警告」をオンにしてください。"),
             settingsURL: nil,
             checkId: "browser_phishing_protection",
-            nistCsfCategories: ["PR.IR-01"]
+            nistCsfCategories: ["PR.IR-01"],
+            inconclusiveReason: safariFraudSetting == nil ? "not_verifiable" : nil,
+            unconfirmedAdvice: loc("Safari の設定を読めないため、有効かどうかを確認できません。Safari を使う場合は、Safari の「設定」→「セキュリティ」で「詐欺Webサイトを訪問したときに警告」がオンになっているか確かめてください。")
         ))
 
         // MARK: - 5. Physical Port & Device Defense (物理ポート・デバイス防御)
@@ -725,7 +749,8 @@ final class SecurityHealthChecker {
             isApplicable: accessoryPolicy != nil,
             checkId: "accessory_connection_protection",
             nistCsfCategories: ["PR.PS-01"],
-            inconclusiveReason: accessoryPolicy == nil ? "not_verifiable" : nil
+            inconclusiveReason: accessoryPolicy == nil ? "not_verifiable" : nil,
+            unconfirmedAdvice: loc("システム設定 > プライバシーとセキュリティ > アクセサリの接続を許可 を適切に設定してください。")
         ))
 
         // Score & Grade Calculation — excludes not-applicable items (see
@@ -816,10 +841,12 @@ final class SecurityHealthChecker {
             statusText = loc("状態を確認できませんでした")
         }
         let recommendation: String
+        var unconfirmedAdvice: String?
         if isPassed {
             recommendation = loc("設定は万全です。")
         } else if case .otherToolOnly = outcome {
             recommendation = loc("そのバックアップアプリで、最後に実行した日時を確認してください。")
+            unconfirmedAdvice = recommendation
         } else if case .unscheduled = outcome {
             recommendation = loc("システム設定 > 一般 > Time Machine の「オプション」で、バックアップの頻度を「自動」(1時間ごと・1日ごと・1週間ごと)にしてください。")
         } else {
@@ -837,7 +864,8 @@ final class SecurityHealthChecker {
             checkId: "backup_recency",
             cisControlID: "11.2",
             nistCsfCategories: ["PR.DS-11"],
-            inconclusiveReason: inconclusiveReason
+            inconclusiveReason: inconclusiveReason,
+            unconfirmedAdvice: unconfirmedAdvice
         )
     }
 
@@ -909,7 +937,8 @@ final class SecurityHealthChecker {
             checkId: "package_cve_exposure",
             cisControlID: "7.1",
             nistCsfCategories: ["ID.RA-01"],
-            inconclusiveReason: r.outcome.unmeasuredReason
+            inconclusiveReason: r.outcome.unmeasuredReason,
+            unconfirmedAdvice: recommendation
         )
     }
 
@@ -1049,7 +1078,8 @@ final class SecurityHealthChecker {
             checkId: "overlay_exposure",
             cisControlID: "4.4",
             nistCsfCategories: ["PR.IR-01"],
-            inconclusiveReason: r.inconclusiveReason
+            inconclusiveReason: r.inconclusiveReason,
+            unconfirmedAdvice: recommendation
         )
     }
 

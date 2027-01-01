@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -268,6 +268,7 @@ enum RansomwareProgramAllowlist {
     /// ディスク上の実行ファイルの署名。ファイルが書き換えられていれば `valid` が false。universal のファイルは、全部の CPU 向けの
     /// ハッシュを持つ(どれで動くかは、動かすまで分からない)。
     static func identity(ofFile path: String) -> RansomwareProgramIdentity? {
+        guard RegularFile.isSafeForSignatureCheck(atPath: path) else { return nil }
         var codeRef: SecStaticCode?
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &codeRef) == errSecSuccess, let code = codeRef else { return nil }
         let valid = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess
@@ -291,7 +292,7 @@ enum RansomwareProgramAllowlist {
 
     /// universal(fat)のファイルの CPU の種類。そうでなければ空。
     static func architectures(ofFile path: String) -> [(Int, Int)] {
-        guard let h = FileHandle(forReadingAtPath: path), let head = try? h.read(upToCount: 8 + 20 * 16), head.count >= 8 else { return [] }
+        guard let h = RegularFile.openForReading(atPath: path), let head = try? h.read(upToCount: 8 + 20 * 16), head.count >= 8 else { return [] }
         defer { try? h.close() }
         func be(_ o: Int) -> Int { head[o..<o + 4].reduce(0) { ($0 << 8) | Int($1) } }
         guard be(0) == 0xCAFEBABE else { return [] }
@@ -305,6 +306,7 @@ enum RansomwareProgramAllowlist {
 
     /// 実行中のプロセスの署名(カーネルが保証する、いまのコード)。
     static func identity(ofPID pid: Int32) -> RansomwareProgramIdentity? {
+        guard RegularFile.isRunningImageSafe(pid: pid) else { return nil }
         var codeRef: SecCode?
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &codeRef) == errSecSuccess, let code = codeRef else { return nil }
         let valid = SecCodeCheckValidity(code, [], nil) == errSecSuccess
@@ -411,7 +413,7 @@ enum RansomwareProgramAllowlistWriter {
             try AtomicFile.write(data, toPath: path, mode: fileMode)
             return true
         } catch {
-            NSLog("RoamSwitchHelper: could not write the ransomware allowlist: %@", String(describing: error))
+            PublicLogText.log(String(format: "RoamSwitchHelper: could not write the ransomware allowlist: %@", String(describing: error)))
             return false
         }
     }

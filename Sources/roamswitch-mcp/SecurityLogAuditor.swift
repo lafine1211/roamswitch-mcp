@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -51,6 +51,11 @@ public enum LogEventCategory: String, CaseIterable, Identifiable, Codable {
         case .system: return "gearshape.fill"
         case .templateAnomaly: return "puzzlepiece.extension.fill"
         }
+    }
+
+    /// 流れてくるログのうち、検知として扱う行か。ほかの行は、時刻を読まずに捨てる。
+    func isLiveFinding(_ severity: LogEventSeverity) -> Bool {
+        (self == .xprotect && severity == .critical) || (self == .gatekeeper && severity == .warning)
     }
 }
 
@@ -159,6 +164,7 @@ public struct SecurityLogReadStatus: Equatable {
             } else {
                 out.append(loc("ログを読めませんでした(log コマンドがエラーで終了しました)。「問題なし」という意味ではありません。"))
             }
+            out[out.count - 1] += " " + loc("しばらくしてから、もう一度実行してください。続くときは、メニューの「Macセキュリティ総合診断」→「保護の稼働状態…」で手順を確かめてください。")
         } else {
             if timedOut {
                 out.append(locFormat("ログの取得が %d 秒の制限で止まったため、途中までを調べました。", seconds))
@@ -226,6 +232,19 @@ enum LogAuditHistoryPolicy: Equatable {
     /// The findings' notice only: the guard's first scan after a launch learns the baseline, and the launch's own
     /// narration is not worth a history entry.
     case firstScanQuiet
+    /// 調べて答えるだけで、基準(見たことのあるパターン、頻度、どこまで見たか)も通知の履歴も変えない。定期監査が動いている間の
+    /// MCP からの監査に使う。基準を進めると、定期監査が同じ記録を「もう見た」とみなし、利用者に通知しなくなる。
+    case leaveNothing
+
+    /// MCP からの監査が、何を書き残すか。`scheduled` は定期監査の設定、`pro` は Pro が有効か(アプリが控えた値)。
+    /// 控えが読めないときは、定期監査が動いているとみなし、基準を進めない。
+    static func forMCP(defaults: UserDefaults) -> LogAuditHistoryPolicy {
+        guard let pro = defaults.object(forKey: "RoamSwitch.IsProCache") as? NSNumber else { return .leaveNothing }
+        guard pro.boolValue else { return .all }
+        guard let scheduled = defaults.object(forKey: "RoamSwitch.ScheduledLogAuditEnabled") else { return .all }
+        guard let on = scheduled as? NSNumber else { return .leaveNothing }
+        return on.boolValue ? .leaveNothing : .all
+    }
 }
 
 final class SecurityLogAuditor {
@@ -335,41 +354,49 @@ final class SecurityLogAuditor {
         // keeps category/severity attached, since `isKnownBenignNoise`
         // needs both.
         let chronologicalEvents = Array(events.reversed())
-        let baseline = LogTemplateAnalyzer.loadBaseline(defaults: defaults)
-        // Matched on `.message` directly rather than via
-        // `LogTemplateAnalyzer.itemsSinceCursor` — `SecurityLogEvent`'s
-        // synthesized `Equatable` includes its random per-instance `id`
-        // (see its declaration), so two structurally-identical events built
-        // in different runs would never compare equal there.
-        let newSinceCursor: [SecurityLogEvent]
-        if let cursor = baseline.lastProcessedMessage, let idx = chronologicalEvents.lastIndex(where: { $0.message == cursor }) {
-            newSinceCursor = Array(chronologicalEvents[(idx + 1)...])
-        } else {
-            newSinceCursor = chronologicalEvents
-        }
-        let examined = newSinceCursor.filter { !Self.isKnownBenignNoise($0) }
-        let (anomalies, updatedKnown, updatedHistory) = LogTemplateAnalyzer.analyze(
-            messages: examined.map(\.message),
-            knownTemplates: baseline.known,
-            baselineCaptured: baseline.captured,
-            frequencyHistory: baseline.frequencyHistory
-        )
-        LogTemplateAnalyzer.saveBaseline(
-            known: updatedKnown,
-            frequencyHistory: updatedHistory,
-            lastProcessedMessage: chronologicalEvents.last?.message ?? baseline.lastProcessedMessage,
-            defaults: defaults
-        )
+        // 定期監査、画面からの監査、MCP の監査(別のプロセス)が、同じ基準を読んで書く。重なると、片方が学んだ分が消えるので、
+        // 読んでから書くまでを排他で通す。排他が取れなくても、これまでどおり調べて書く。
+        let (anomalies, outcome) = AtomicFile.withLock(AtomicFile.preferencesLockPath("log-audit-baseline"), waitingUpTo: 10) {
+            _ -> ([LogTemplateAnomaly], LogAuditOutcome) in
+            var baseline = LogTemplateAnalyzer.loadBaseline(defaults: defaults)
+            // Matched on `.message` directly rather than via
+            // `LogTemplateAnalyzer.itemsSinceCursor` — `SecurityLogEvent`'s
+            // synthesized `Equatable` includes its random per-instance `id`
+            // (see its declaration), so two structurally-identical events built
+            // in different runs would never compare equal there.
+            let newSinceCursor: [SecurityLogEvent]
+            if let cursor = baseline.lastProcessed, let idx = chronologicalEvents.lastIndex(where: { LogTemplateBaseline.cursor($0.message) == cursor }) {
+                newSinceCursor = Array(chronologicalEvents[(idx + 1)...])
+            } else {
+                newSinceCursor = chronologicalEvents
+            }
+            let examined = newSinceCursor.filter { !Self.isKnownBenignNoise($0) }
+            let templates = Set(examined.map(\.message).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(LogTemplateAnalyzer.extractTemplate))
+            let (anomalies, _, updatedHistory) = LogTemplateAnalyzer.analyze(
+                messages: examined.map(\.message),
+                knownTemplates: baseline.known(among: templates),
+                baselineCaptured: baseline.captured,
+                frequencyHistory: baseline.history
+            )
+            if history != .leaveNothing {
+                baseline.learn(templates, stats: updatedHistory, now: Int64(Date().timeIntervalSince1970))
+                baseline.captured = true
+                if let last = chronologicalEvents.last?.message { baseline.lastProcessed = LogTemplateBaseline.cursor(last) }
+                LogTemplateAnalyzer.saveBaseline(baseline, defaults: defaults)
+            }
 
-        // What a new or frequent pattern comes to is decided by the kind of its line (`LogAuditKind`: fixed rules over
-        // the process, subsystem and message), never by how unusual the statistic is. A pattern whose line belongs to a
-        // kind a person can judge is a finding, with the kind, the program and the kind's own past frequency; any other
-        // pattern is a statistic nobody can act on, and goes to the notification history without a notice.
-        let kindStats = LogAuditFindings.loadKindStats(defaults: defaults)
-        let (outcome, updatedKindStats) = LogAuditFindings.evaluate(
-            anomalies: anomalies, events: examined, hours: hoursQueried, kindStats: kindStats, signer: signer
-        )
-        LogAuditFindings.saveKindStats(updatedKindStats, defaults: defaults)
+            // What a new or frequent pattern comes to is decided by the kind of its line (`LogAuditKind`: fixed rules over
+            // the process, subsystem and message), never by how unusual the statistic is. A pattern whose line belongs to a
+            // kind a person can judge is a finding, with the kind, the program and the kind's own past frequency; any other
+            // pattern is a statistic nobody can act on, and goes to the notification history without a notice.
+            let kindStats = LogAuditFindings.loadKindStats(defaults: defaults)
+            let (outcome, updatedKindStats) = LogAuditFindings.evaluate(
+                anomalies: anomalies, events: examined, hours: hoursQueried, kindStats: kindStats, signer: signer
+            )
+            if history != .leaveNothing { LogAuditFindings.saveKindStats(updatedKindStats, defaults: defaults) }
+            return (anomalies, outcome)
+        }
+        if history == .leaveNothing { return (anomalies, outcome) }
 
         // Recorded here (not only by the scheduled guard) so every path that reaches this function leaves the same
         // durable trail, Pro or not. A new pattern cannot be flagged again once the baseline above absorbed it, and a
@@ -493,7 +520,7 @@ final class SecurityLogAuditor {
             var readFailed = false
             while true {
                 let chunk: Data?
-                do { chunk = try fileHandle.read(upToCount: 64 * 1024) } catch { readFailed = true; break }
+                do { chunk = try autoreleasepool { try fileHandle.read(upToCount: 64 * 1024) } } catch { readFailed = true; break }
                 guard let chunk, !chunk.isEmpty else { break }
                 chunks.append(chunk)
                 kept += chunk.count
@@ -543,28 +570,31 @@ final class SecurityLogAuditor {
         var lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
         if startsMidLine, !lines.isEmpty { lines.removeFirst() }
         for raw in lines {
-            let line = Data(raw)
-            let text: String
-            if let decoded = String(data: line, encoding: .utf8) {
-                text = decoded
-            } else {
-                text = String(decoding: line, as: UTF8.self)
-                lossy += 1
-            }
-            switch parseNdjson(text) {
-            case .event(let event):
-                events.append(event)
-                continue
-            case .unreadableTime:
-                unparsable += 1
-                unreadableTimes += 1
-                continue
-            case .notAnEvent:
-                break
-            }
-            if let first = line.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }), first == UInt8(ascii: "{"),
-               (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] == nil {
-                unparsable += 1
+            // 1 行ごとに解放する(JSON の読み取りが作る一時オブジェクトが、最後の行まで残らないように)。
+            autoreleasepool {
+                let line = Data(raw)
+                let text: String
+                if let decoded = String(data: line, encoding: .utf8) {
+                    text = decoded
+                } else {
+                    text = String(decoding: line, as: UTF8.self)
+                    lossy += 1
+                }
+                switch parseNdjson(text) {
+                case .event(let event):
+                    events.append(event)
+                    return
+                case .unreadableTime:
+                    unparsable += 1
+                    unreadableTimes += 1
+                    return
+                case .notAnEvent:
+                    break
+                }
+                if let first = line.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }), first == UInt8(ascii: "{"),
+                   (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] == nil {
+                    unparsable += 1
+                }
             }
         }
         if unreadableTimes > 0 {
@@ -815,7 +845,8 @@ final class SecurityLogAuditor {
         }
 
         let process = json["processImagePath"] as? String ?? json["process"] as? String ?? ""
-        let procName = URL(fileURLWithPath: process).lastPathComponent
+        // `URL(fileURLWithPath:)` は、行ごとにそのファイルを調べに行くので使わない。
+        let procName = (process as NSString).lastPathComponent
         let processPath = process.hasPrefix("/") ? process : ""
         let msg = json["eventMessage"] as? String ?? ""
         guard !msg.isEmpty else { return .notAnEvent }
@@ -828,6 +859,8 @@ final class SecurityLogAuditor {
         let category = classified.category
         let severity = classified.severity
         let kind = classified.kind
+        // 流れてくるログでは、検知として扱う行だけを使う。時刻を読み、秘密を伏せる処理は、そのあとで行う。
+        if liveStream, !category.isLiveFinding(severity) { return .notAnEvent }
 
         let date: Date
         if let parsed = Self.parseLogTimestamp(json["timestamp"] as? String ?? "") {

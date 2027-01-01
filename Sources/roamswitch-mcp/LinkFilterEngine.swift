@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -268,8 +268,8 @@ public final class LinkFilterEngine {
         let newMode = (try? String(contentsOf: modeURL, encoding: .utf8)).flatMap { Mode(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         lock.lock(); defer { lock.unlock() }
         for (path, m) in mtimes { lastMTimes[path] = m }
-        extraHosts = newExtra
-        allowed = newAllowed
+        if let newExtra { extraHosts = newExtra }
+        if let newAllowed { allowed = newAllowed }
         if let newMode { mode = newMode }
     }
 
@@ -468,8 +468,8 @@ public final class LinkFilterEngine {
         if smallChanged {
             for (path, m) in small { lastMTimes[path] = m }
             oldExtra = extraHosts; oldAllowed = allowed
-            extraHosts = newExtra ?? []
-            allowed = newAllowed ?? []
+            if let newExtra { extraHosts = newExtra }
+            if let newAllowed { allowed = newAllowed }
             if let newMode { mode = newMode }
         }
         if !feedLoading, feedStamps.contains(where: { lastMTimes[$0.0] != $0.1 }) { startFeedLoadLocked() }
@@ -502,8 +502,8 @@ public final class LinkFilterEngine {
             if feedChanged { startFeedLoadLocked() }
         }
         guard smallChanged else { return }
-        extraHosts = Self.hosts(from: extraURL)
-        allowed = Self.hosts(from: allowURL)
+        if let hosts = Self.hosts(from: extraURL) { extraHosts = hosts }
+        if let hosts = Self.hosts(from: allowURL) { allowed = hosts }
         if let raw = try? String(contentsOf: modeURL, encoding: .utf8),
            let m = Mode(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
             mode = m
@@ -547,8 +547,9 @@ public final class LinkFilterEngine {
     private static func readHosts(from url: URL) -> Set<String>? { readText(url).map(parseHosts) }
     private static func readJA3(from url: URL) -> Set<String>? { readText(url).map(parseJA3) }
 
-    private static func hosts(from url: URL) -> Set<String> {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    /// ファイルがなければ空。あるのに読めないときは nil で、いまの一覧を使い続ける。
+    private static func hosts(from url: URL) -> Set<String>? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return ConfigText.isAbsent(url.path) ? [] : nil }
         return parseHosts(text)
     }
 
@@ -711,7 +712,9 @@ public final class LinkFilterEngine {
                 c = it.next()
             }
             bias = adapt(i - oldI, output.count + 1, oldI == 0)
-            n += i / (output.count + 1)
+            let (point, overflow4) = n.addingReportingOverflow(i / (output.count + 1))
+            if overflow4 { return nil }
+            n = point
             i %= output.count + 1
             guard n <= 0x10FFFF, Unicode.Scalar(UInt32(n)) != nil else { return nil }
             output.insert(UInt32(n), at: i)
@@ -1089,7 +1092,7 @@ public enum CallbackDomains {
     /// Parses a published list. nil when it is not valid: no version, no names, too many names, or a name that is not a host name.
     public static func parse(_ data: Data) -> List? {
         guard data.count <= maxFileBytes,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let obj = try? OutsideJSON.object(with: data) as? [String: Any],
               let version = (obj["mapVersion"] as? String)?.trimmingCharacters(in: .whitespaces), !version.isEmpty,
               let rawApexes = obj["apexes"] as? [String], !rawApexes.isEmpty, rawApexes.count <= maxApexes else { return nil }
         let rawPolling = (obj["pollingHosts"] as? [String]) ?? []

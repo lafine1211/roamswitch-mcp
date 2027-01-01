@@ -187,6 +187,20 @@ All files live in `Sources/roamswitch-mcp/`.
 | `GuardInputLoss.swift` | `Shared/GuardInputLoss.swift` (from `Shared/`) |
 | `BeaconPeriodicity.swift` | `Shared/BeaconPeriodicity.swift` (from `Shared/`) |
 | `OutboundScanTracker.swift` | `Shared/OutboundScanTracker.swift` (from `Shared/`) |
+| `ClamFoundLine.swift` | `RoamSwitch/ClamFoundLine.swift` |
+| `PortReach.swift` | `RoamSwitch/PortReach.swift` |
+| `ConfigText.swift` | `Shared/ConfigText.swift` (from `Shared/`) |
+| `InterfaceKind.swift` | `Shared/InterfaceKind.swift` (from `Shared/`) |
+| `LinearPattern.swift` | `Shared/LinearPattern.swift` (from `Shared/`) |
+| `MovedRecord.swift` | `Shared/MovedRecord.swift` (from `Shared/`) |
+| `OutsideJSON.swift` | `Shared/OutsideJSON.swift` (from `Shared/`) |
+| `PFDynamicAnchors.swift` | `Shared/PFDynamicAnchors.swift` (from `Shared/`) |
+| `ProcessTableRead.swift` | `Shared/ProcessTableRead.swift` (from `Shared/`) |
+| `PublicLogText.swift` | `Shared/PublicLogText.swift` (from `Shared/`) |
+| `RegularFileOpen.swift` | `Shared/RegularFileOpen.swift` (from `Shared/`) |
+| `SettingsWrite.swift` | `Shared/SettingsWrite.swift` (from `Shared/`) |
+| `StorePaths.swift` | `Shared/StorePaths.swift` (from `Shared/`) |
+| `VPNPathsRead.swift` | `Shared/VPNPathsRead.swift` (from `Shared/`) |
 
 This is exactly the source set the app compiles into its `RoamSwitchMCPServer` target
 (see `project.yml` in the app repo). 47 of the files come from the app's `Shared/` folder

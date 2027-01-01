@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -85,7 +85,8 @@ enum TOMLSubset {
                     guard peek() == "=" else { throw SyntaxError() }
                     i += 1
                     skipInlineSpace()
-                    let value = try parseValue(depth: 0)
+                    // 表とキーの段数も、値の段数に足して数える。
+                    let value = try parseValue(depth: current.count + path.count - 1)
                     try endOfLine()
                     guard let key = path.last else { throw SyntaxError() }
                     let table = current + path.dropLast()
@@ -166,6 +167,7 @@ enum TOMLSubset {
                 guard peek() == "." else { break }
                 i += 1
                 skipInlineSpace()
+                guard path.count < TOMLSubset.maxDepth else { throw SyntaxError() }
                 path.append(try key())
             }
             return path
@@ -216,7 +218,7 @@ enum TOMLSubset {
                     guard peek() == "=" else { throw SyntaxError() }
                     i += 1
                     skipInlineSpace()
-                    let value = try parseValue(depth: depth + 1)
+                    let value = try parseValue(depth: depth + path.count)
                     guard let key = path.last,
                           Self.mutate(&table, path.dropLast()[...], { node in node[key] = value; return true }) else { throw SyntaxError() }
                     skipBlank()

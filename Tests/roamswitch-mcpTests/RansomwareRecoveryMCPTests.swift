@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -7,8 +7,8 @@ final class RansomwareRecoveryMCPTests: XCTestCase {
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func suite() -> UserDefaults {
-        let name = "test.ransomware-snapshots.\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
+        let name = TestScratch.suiteName("test.ransomware-snapshots.\(UUID().uuidString)")
+        let d = TestScratch.defaults(name)!
         d.removePersistentDomain(forName: name)
         return d
     }

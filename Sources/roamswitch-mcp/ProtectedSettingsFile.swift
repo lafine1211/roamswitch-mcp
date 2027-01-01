@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -25,6 +25,9 @@ import Darwin
 /// A file that is there but not root's, writable by group or others, not a regular file, or in a folder that is not
 /// root's or writable by others, is not used: the settings fall back to the built-in values (every exclusion empty,
 /// every switch at its safe default), never to the preferences.
+///
+/// ヘルパーは、正常な値を `<uid>.plist.last-valid` にも残し、使えないファイルを見つけたら、写しを残してからそこから書き直す
+/// (`repair`)。正常に読めるファイルが、いつも控えに勝つ。控えもなければ、`lostKey` を付けた空のファイルから始める。
 public enum ProtectedSettingsFile {
     public static let directory = "/Library/Application Support/RoamSwitch/protected_settings"
     public static let fileMode: mode_t = 0o600
@@ -59,6 +62,21 @@ public enum ProtectedSettingsFile {
 
     /// The detection switches' copy (`DetectionSwitchSentinel`): a property list dictionary of the switches as the app last set them.
     public static let switchesKey = "RoamSwitch.DetectionSwitchesV1"
+
+    /// 使えなくなったファイルを控えからも戻せず、空から始めたことの印(その時刻)。初めて使う Mac の空のファイルと見分ける。
+    public static let lostKey = "RoamSwitch.ProtectedSettingsLostAt"
+
+    /// 設定を失ったあと、本人がキーボードの許可を決めたことの印。中身は、そのときの `lostKey` の値。
+    public static let keyboardsDecidedKey = "RoamSwitch.USBKeyboardsDecidedAfterLoss"
+
+    /// 設定を失ったあと、本人が最初の 1 台を決めたことの印。中身は、そのときの `lostKey` の値。まだ決めていないものは `keyboardsKeptKey` に残る。
+    public static let keyboardsChoiceBeganKey = "RoamSwitch.USBKeyboardsChoiceBeganAfterLoss"
+
+    /// 許可の一覧を失ったか読めないため、使えるまま残していて、本人がまだ決めていないキーボード。
+    public static let keyboardsKeptKey = "RoamSwitch.USBKeyboardsKeptUndecided"
+
+    /// 本人の設定ではない、この仕組みの記録。
+    public static let internalKeys: Set<String> = [switchesKey, lostKey, keyboardsDecidedKey, keyboardsChoiceBeganKey, keyboardsKeptKey]
 
     /// Every key kept here and its type. Anything else is refused by the helper and dropped when read.
     public static let schema: [String: Kind] = [
@@ -125,6 +143,11 @@ public enum ProtectedSettingsFile {
         "RoamSwitch.RansomwareEntropyWindowRule": .bool,
         // The guards' switches as the app last set them (`DetectionSwitchSentinel`).
         "RoamSwitch.DetectionSwitchesV1": .data,
+        // 設定を控えもなく失って、空から始めた時刻(`lostKey`)。
+        lostKey: .number,
+        keyboardsDecidedKey: .number,
+        keyboardsChoiceBeganKey: .number,
+        keyboardsKeptKey: .stringArray,
     ]
 
     public static var keys: [String] { schema.keys.sorted() }
@@ -217,6 +240,9 @@ public enum ProtectedSettingsFile {
 
     // MARK: - Reading
 
+    /// ファイルを読めない(信用できない)ときに、値と一緒に MCP の答えへ添える文。
+    public static let unreadableNote = "The root-owned settings file exists but could not be read or trusted. Values that live in it (allowlists, allowed USB volumes, whether the port baseline was taken) are shown as the built-in ones, NOT as what the person saved: an empty list or false here is not proof that nothing was set. Ask the person to open RoamSwitch and check the helper."
+
     public enum ReadResult {
         /// No file: the settings were never copied from the preferences.
         case absent
@@ -300,37 +326,82 @@ public enum ProtectedSettingsFile {
     }
 
     /// Writes `values` for `uid` (atomically, 0600) and lets that account read it. `expectedOwner`: root (a test: itself).
-    static func write(_ values: [String: Any], uid: uid_t, directory: String, expectedOwner: uid_t) throws {
+    /// 前の値の控えは、先に消す。外した許可などが、途中で落ちたあとの修復で戻らないように。`restoring`: 控えから書き直すときは消さない。
+    static func write(_ values: [String: Any], uid: uid_t, directory: String, expectedOwner: uid_t, restoring: Bool = false) throws {
         try prepareDirectory(directory, expectedOwner: expectedOwner)
         guard let data = render(values) else { throw WriteError.tooLarge }
         let path = path(forUID: uid, directory: directory)
-        do { try AtomicFile.write(data, toPath: path, mode: fileMode) } catch { throw WriteError.failed(String(describing: error)) }
+        if !restoring { unlink(lastValidPath(forUID: uid, directory: directory)) }
+        do { try AtomicFile.write(data, toPath: path, mode: fileMode, keepOwner: false) } catch { throw WriteError.failed(String(describing: error)) }
         // The account reads its own settings through one ACL entry: the file stays 0600 to every other account. Root needs none.
         if uid != expectedOwner {
             guard grantRead(path: path, uid: uid) else { throw WriteError.failed("acl") }
         }
+        keepLastValid(values, uid: uid, directory: directory, expectedOwner: expectedOwner)
     }
 
-    /// The current values for `uid` as the helper sees them: empty when there is no file, and when the file cannot be
-    /// trusted (a write then replaces it).
-    static func currentValues(uid: uid_t, directory: String, expectedOwner: uid_t) -> [String: Any] {
-        read(path: path(forUID: uid, directory: directory), expectedOwner: expectedOwner).values ?? [:]
+    static func lastValidPath(forUID uid: uid_t, directory: String) -> String {
+        path(forUID: uid, directory: directory) + ".last-valid"
+    }
+
+    /// 控えを `values` にそろえる。失敗しても、設定そのものは保存できているので、記録だけ残す。
+    private static func keepLastValid(_ values: [String: Any], uid: uid_t, directory: String, expectedOwner: uid_t) {
+        let path = lastValidPath(forUID: uid, directory: directory)
+        guard let data = render(values) else { return }
+        if case .values(let kept) = read(path: path, expectedOwner: expectedOwner), NSDictionary(dictionary: kept).isEqual(to: sanitized(values)) { return }
+        do { try AtomicFile.write(data, toPath: path, mode: fileMode, keepOwner: false) } catch {
+            PublicLogText.log(String(format: "RoamSwitchHelper: the last valid settings for uid %u were not kept: %@", uid, String(describing: error)))
+        }
+    }
+
+    /// ヘルパーから見た、いまの値。使えないファイルは、写しを残し、控えから書き直す。控えもなければ、印だけを入れて始める。
+    /// フォルダーが使えないなど、書き直せないときは throw し、ファイルには触れない。ない(`absent`)ときは何もしない。
+    static func repair(uid: uid_t, directory: String, expectedOwner: uid_t, now: Date = Date()) throws -> ReadResult {
+        let path = path(forUID: uid, directory: directory)
+        let result = read(path: path, expectedOwner: expectedOwner)
+        switch result {
+        case .absent:
+            return result
+        case .values(let values):
+            keepLastValid(values, uid: uid, directory: directory, expectedOwner: expectedOwner)
+            return result
+        case .untrusted(let why):
+            try prepareDirectory(directory, expectedOwner: expectedOwner)
+            guard StoredRecordFile.setAside(path, maxBytes: maxFileBytes, now: now) else { throw WriteError.failed("the unusable file could not be kept") }
+            let kept = read(path: lastValidPath(forUID: uid, directory: directory), expectedOwner: expectedOwner).values
+            let values = kept ?? [lostKey: NSNumber(value: Int(now.timeIntervalSince1970))]
+            try write(values, uid: uid, directory: directory, expectedOwner: expectedOwner, restoring: true)
+            PublicLogText.log(String(format: "RoamSwitchHelper: protected settings for uid %u not usable (%@); %@", uid, why,
+                                     kept != nil ? "restored from the last valid copy" : "no last valid copy, starting empty"))
+            return .values(values)
+        }
+    }
+
+    /// ヘルパーが動き始めたとき: どのアカウントの分も、使えなければ書き直し、本人が読めるようにする。
+    public static func repairAll(directory: String = directory, expectedOwner: uid_t = 0) {
+        lock.lock(); defer { lock.unlock() }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [] where name.hasSuffix(".plist") {
+            guard let uid = uid_t(name.dropLast(".plist".count)) else { continue }
+            do {
+                if case .values = try repair(uid: uid, directory: directory, expectedOwner: expectedOwner), uid != expectedOwner {
+                    _ = grantRead(path: path(forUID: uid, directory: directory), uid: uid)
+                }
+            } catch {
+                PublicLogText.log(String(format: "RoamSwitchHelper: protected settings for uid %u could not be repaired: %@", uid, String(describing: error)))
+            }
+        }
     }
 
     /// The one copy from the preferences: written only when there is no file yet. Returns what the file holds afterwards
     /// (the existing values when the copy had been made before: a second copy never overwrites them).
     public static func migrate(legacy: [String: Any], uid: uid_t, directory: String = directory, expectedOwner: uid_t = 0) throws -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
-        let path = path(forUID: uid, directory: directory)
-        switch read(path: path, expectedOwner: expectedOwner) {
+        // A file that is there but cannot be used is never replaced by the preferences' values (`repair`).
+        switch try repair(uid: uid, directory: directory, expectedOwner: expectedOwner) {
         case .values(let v):
             return v
         case .untrusted(let why):
-            // A file that is there but not trusted is not replaced by the preferences' values: the person's settings are
-            // started again from the built-in values (an empty file), which the app then changes through the helper.
-            NSLog("RoamSwitchHelper: protected settings for uid %u not trusted (%@); starting empty", uid, why)
-            try write([:], uid: uid, directory: directory, expectedOwner: expectedOwner)
-            return [:]
+            throw WriteError.failed(why)
         case .absent:
             let values = sanitized(legacy)
             try write(values, uid: uid, directory: directory, expectedOwner: expectedOwner)
@@ -349,7 +420,7 @@ public enum ProtectedSettingsFile {
         }
         for k in remove where !isProtected(k) { throw WriteError.unknownKey(k) }
         lock.lock(); defer { lock.unlock() }
-        var values = currentValues(uid: uid, directory: directory, expectedOwner: expectedOwner)
+        var values = try repair(uid: uid, directory: directory, expectedOwner: expectedOwner).values ?? [:]
         for k in remove { values[k] = nil }
         for (k, v) in clean { values[k] = v }
         try write(values, uid: uid, directory: directory, expectedOwner: expectedOwner)
@@ -359,8 +430,12 @@ public enum ProtectedSettingsFile {
     /// The values for `uid`, read by the helper. A trusted file gets its read entry for `uid` again: root may have edited
     /// it (a measurement switch), which replaces the file without the entry.
     public static func snapshot(uid: uid_t, directory: String = directory, expectedOwner: uid_t = 0) -> ReadResult {
+        lock.lock(); defer { lock.unlock() }
         let path = path(forUID: uid, directory: directory)
-        let result = read(path: path, expectedOwner: expectedOwner)
+        let result: ReadResult
+        do { result = try repair(uid: uid, directory: directory, expectedOwner: expectedOwner) } catch {
+            result = .untrusted(trustProblem(path: path, expectedOwner: expectedOwner) ?? String(describing: error))
+        }
         if case .values = result, uid != expectedOwner { _ = grantRead(path: path, uid: uid) }
         return result
     }

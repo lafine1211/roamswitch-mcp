@@ -1,9 +1,29 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
 
 final class LinkSafetyAuditorTests: XCTestCase {
+
+    /// 打ち間違いや、ホスト名として成り立たないものを、別の宛先として調べない。
+    /// 種類まで書いてあるリンクは、名前の形がおかしくても、脅威フィードと照らす。
+    func testAnOddHostNameIsStillCheckedAgainstTheFeed() {
+        let feed = LinkSafetyAuditor(threatFeedLookup: { LinkSafetyAuditor.threatFeedCandidates($0).contains("evil.example") })
+        for url in ["https://paypal.com;x.evil.example/", "https://a!b.evil.example/login"] {
+            let r = feed.analyzeURL(url)
+            XCTAssertEqual(r.verdict, .block, url)
+            XCTAssertTrue(r.domain.hasSuffix("evil.example"), url)
+        }
+        for url in ["HTTPS://evil.example/", "Http://evil.example/", "hTTps://a.evil.example"] {
+            let r = feed.analyzeURL(url)
+            XCTAssertEqual(r.verdict, .block, url)
+            XCTAssertTrue(r.schemeGiven, url)
+        }
+        let odd = LinkSafetyAuditor(threatFeedLookup: { _ in false }).analyzeURL("https://foo;bar.example/login")
+        XCTAssertTrue(odd.isUnreadable)
+        XCTAssertEqual(odd.riskLevel, .dangerous)
+        XCTAssertFalse(odd.riskFactors.contains { $0.detail.contains("https://") }, "もう書いてあることを、すすめない")
+    }
 
     func testSafeLegitimateURL() {
         let auditor = LinkSafetyAuditor.shared
@@ -416,5 +436,188 @@ final class LinkSafetyAuditorTests: XCTestCase {
         XCTAssertEqual(report.score, 70)
         XCTAssertTrue(report.riskFactors.contains { $0.kind == .highRiskTLD })
         XCTAssertNotEqual(LinkRiskLevel.safe.label, "安全 (Low Risk)")
+    }
+
+    // MARK: - 名前の長さ
+
+    private func name(total: Int) -> String {
+        var labels: [String] = []
+        var rest = total
+        while rest > 63 { labels.append(String(repeating: "a", count: 63)); rest -= 64 }
+        labels.append(String(repeating: "b", count: rest))
+        return labels.joined(separator: ".")
+    }
+
+    func testDNSNameLengthLimits() {
+        XCTAssertFalse(LinkSafetyAuditor.exceedsDNSNameLimits(name(total: 253)))
+        XCTAssertFalse(LinkSafetyAuditor.exceedsDNSNameLimits(name(total: 253) + "."))
+        XCTAssertTrue(LinkSafetyAuditor.exceedsDNSNameLimits(name(total: 254)))
+        XCTAssertFalse(LinkSafetyAuditor.exceedsDNSNameLimits(String(repeating: "a", count: 63) + ".com"))
+        XCTAssertTrue(LinkSafetyAuditor.exceedsDNSNameLimits(String(repeating: "a", count: 64) + ".com"))
+        // 日本語は xn-- にした長さ(標準の変換と同じ)。
+        for count in [1, 20, 50, 55] {
+            let label = String(repeating: "あ", count: count)
+            let converted = URL(string: "https://\(label).jp/")?.host?.split(separator: ".").first
+            XCTAssertEqual(LinkSafetyAuditor.encodedLabelLength(Array(label.unicodeScalars)), converted?.utf8.count, "\(count)")
+        }
+        XCTAssertFalse(LinkSafetyAuditor.exceedsDNSNameLimits("日本語ドメイン.jp"))
+        XCTAssertTrue(LinkSafetyAuditor.exceedsDNSNameLimits(String(repeating: "あ", count: 60) + ".jp"))
+    }
+
+    func testATooLongNameIsUnreadableAndCheckedAgainstTheFeed() {
+        var asked: [String] = []
+        let auditor = LinkSafetyAuditor(threatFeedLookup: { asked.append($0); return false })
+        for input in ["https://" + name(total: 254) + "/", name(total: 254), "https://" + String(repeating: "a", count: 64) + ".com/",
+                      "someone@" + name(total: 254), "mailto:someone@" + name(total: 254)] {
+            let report = auditor.analyzeURL(input)
+            XCTAssertTrue(report.isUnreadable, input)
+            XCTAssertEqual(report.riskLevel, .dangerous, input)
+            XCTAssertEqual(report.score, 0, input)
+        }
+        XCTAssertEqual(asked.count, 5, "長すぎる名前も、脅威の一覧は調べる")
+        asked = []
+        XCTAssertFalse(auditor.analyzeURL("https://" + name(total: 253) + "/").isUnreadable)
+        XCTAssertFalse(auditor.analyzeURL("https://日本語ドメイン.jp/").isUnreadable)
+        XCTAssertEqual(asked.count, 2)
+    }
+
+    func testATooLongNameKeepsTheBlockingJudgements() {
+        let listed = LinkSafetyAuditor(threatFeedLookup: { _ in true })
+        let unlisted = LinkSafetyAuditor(threatFeedLookup: { _ in false })
+        let long = name(total: 254)
+        for input in ["https://" + long + "/", "someone@" + long] {
+            XCTAssertEqual(listed.analyzeURL(input).verdict, .block, input)
+            XCTAssertEqual(unlisted.analyzeURL(input).verdict, .warn, input)
+            XCTAssertTrue(listed.analyzeURL(input).isNameTooLong)
+        }
+        for input in ["https://xn--80ak6aa92e." + long + "/", "someone@аpple." + long, "someone@xn--a." + long] {
+            XCTAssertEqual(unlisted.analyzeURL(input).verdict, .block, input)
+        }
+    }
+
+    func testIgnoredCharactersAreNotCounted() {
+        let soft = String(repeating: "%C2%AD", count: 300)
+        XCTAssertFalse(LinkSafetyAuditor.exceedsDNSNameLimits(String(repeating: "\u{AD}", count: 5_000) + "example.com"))
+        let report = LinkSafetyAuditor(threatFeedLookup: { _ in false }).analyzeURL("https://exa\(soft)mple.com/")
+        XCTAssertFalse(report.isUnreadable)
+        XCTAssertEqual(report.verdict, .block, "ASCII でない名前として判定する")
+    }
+
+    func testTheThreatFeedIsSearchedByTheEndOfAVeryLongName() {
+        let candidates = LinkSafetyAuditor.threatFeedCandidates(String(repeating: "a.", count: 200_000) + "evil.example")
+        XCTAssertTrue(candidates.contains("evil.example"))
+        XCTAssertLessThan(candidates.count, 130)
+        XCTAssertLessThanOrEqual(candidates.map(\.utf8.count).max() ?? 0, LinkSafetyAuditor.maxDNSNameLength)
+    }
+
+    func testATooLongNameKeepsTheNameAndTheMailForm() {
+        let auditor = LinkSafetyAuditor(threatFeedLookup: { _ in false })
+        let long = name(total: 254)
+        XCTAssertEqual(auditor.analyzeURL("https://" + long + "/").domain, long)
+        for input in ["someone@" + long, "mailto:someone@" + long] {
+            let report = auditor.analyzeURL(input)
+            XCTAssertEqual(report.domain, long, input)
+            XCTAssertEqual(report.finalURLString, "mailto:someone@" + long, input)
+            XCTAssertTrue(report.isEmailAddress, input)
+        }
+    }
+
+    func testATooLongNameWithOtherLettersIsReadTheSameWay() {
+        let auditor = LinkSafetyAuditor(threatFeedLookup: { $0.hasSuffix("listed.example") })
+        let label = String(repeating: "例", count: 80)
+        for link in ["https://\(label).listed.example/a?b#c", "http://user@\(label).listed.example:8080", "\(label).listed.example"] {
+            let report = auditor.analyzeURL(link)
+            XCTAssertTrue(report.isNameTooLong, link)
+            XCTAssertEqual(report.domain, label + ".listed.example", link)
+            XCTAssertTrue(report.riskFactors.contains { $0.kind == .threatFeed }, link)
+            XCTAssertTrue(report.riskFactors.contains { $0.kind == .homograph }, link)
+        }
+        // 文章は、サイトの名前とはみなさない。
+        for text in [String(repeating: "これは文章です。", count: 60), "https://a b" + label] {
+            XCTAssertFalse(auditor.analyzeURL(text).isNameTooLong, text)
+        }
+    }
+
+    /// 前の読み方。文字の比べ方を変えても、結果が同じことを確かめる。
+    private func oldParseEmailAddress(_ input: String) -> [String]? {
+        var s = LinkSafetyAuditor.refang(input)
+        if s.lowercased().hasPrefix("mailto:") {
+            s = String(s.dropFirst(7))
+            if let q = s.firstIndex(of: "?") { s = String(s[..<q]) }
+        } else if s.contains("://") || s.contains("/") {
+            return nil
+        }
+        let parts = s.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let local = String(parts[0]), domain = String(parts[1]).lowercased()
+        guard !local.isEmpty, !domain.isEmpty, !local.contains(where: \.isWhitespace), !domain.contains(where: \.isWhitespace),
+              domain.contains("."), !domain.contains(":") else { return nil }
+        return [local, domain]
+    }
+
+    func testEmailReadingMatchesThePreviousReading() {
+        let atoms = ["a", "b", ".", "@", "@", "/", ":", "://", "?", "mailto:", "MailTo:", "mailto", "[.]", "(at)", "hxxp://", " ", "\r\n",
+                     "\u{3000}", "\u{301}", "\u{316}", "\u{200D}", "\u{600}", "\u{FE0F}", "é", "İ", "。", "com", "＠", "%", "]", "["]
+        var state: UInt64 = 251
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for i in 0..<6_000 {
+            var input = (0..<next(10)).map { _ in atoms[next(atoms.count)] }.joined()
+            if i % 2 == 0 { input += "@" + atoms[next(atoms.count)] + ".com" }
+            if i % 3 == 0 { input = "mailto:" + input }
+            XCTAssertEqual(LinkSafetyAuditor.parseEmailAddress(input).map { [$0.local, $0.domain] }, oldParseEmailAddress(input), input.debugDescription)
+        }
+    }
+
+    func testSchemeCheckMatchesThePreviousPattern() {
+        let atoms = ["a", "Z", "1", "+", ".", "-", ":", "/", "://", "http", "_", " ", "\r\n", "\u{301}", "\u{200D}", "é", "ａ", "١"]
+        var state: UInt64 = 252
+        func next(_ limit: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for _ in 0..<6_000 {
+            let input = (0..<next(9)).map { _ in atoms[next(atoms.count)] }.joined()
+            XCTAssertEqual(LinkSafetyAuditor.startsWithScheme(input),
+                           input.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil, input.debugDescription)
+        }
+    }
+
+    func testLongNonASCIIAddressesAreReadInTime() {
+        let auditor = LinkSafetyAuditor(threatFeedLookup: { _ in false })
+        let size = 512 * 1024
+        func rep(_ unit: String) -> String { String(repeating: unit, count: size / unit.utf8.count) }
+        let marks = rep("\u{301}\u{316}")
+        let inputs = ["a" + marks + "@b.com", "a@b." + marks, marks, "mailto:" + marks, "https://" + marks,
+                      "https://a" + rep("%C2%AD") + ".com/", "https://" + rep("%C2%AD.") + "com/", "x@a" + rep("\u{AD}") + ".com"]
+        for (i, input) in inputs.enumerated() {
+            let start = Date()
+            let report = auditor.analyzeURL(input)
+            _ = report.isEmailAddress
+            _ = report.verdict
+            let seconds = Date().timeIntervalSince(start)
+            print("時間 link marks #\(i): \(seconds) 秒")
+            XCTAssertLessThan(seconds, 20, "#\(i)")
+        }
+    }
+
+    func testLongAddressesAreReadInTime() {
+        let auditor = LinkSafetyAuditor(threatFeedLookup: { _ in false })
+        for size in [512 * 1024, 4 * 1024 * 1024] {
+            func rep(_ unit: String) -> String { String(repeating: unit, count: size / unit.utf8.count) }
+            let inputs = ["https://" + rep("a.") + "com/", "https://" + rep("あ.") + "com/", rep("a.") + "com",
+                          "x@" + rep("a.") + "com", "x@" + rep("あ.") + "com",
+                          "https://" + rep("%E3%81%82") + ".com/", rep(" ") + String(repeating: "a", count: 64) + ".com"]
+            for (i, input) in inputs.enumerated() {
+                let start = Date()
+                let report = auditor.analyzeURL(input)
+                let seconds = Date().timeIntervalSince(start)
+                print("時間 link \(size) #\(i): \(seconds) 秒")
+                XCTAssertTrue(report.isUnreadable, "#\(i)")
+                XCTAssertLessThan(seconds, 30, "#\(i) \(size)")
+            }
+        }
     }
 }

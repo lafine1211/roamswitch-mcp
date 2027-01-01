@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -43,10 +43,9 @@ enum MCPToolCallLog {
     /// A test sets this so its calls go to a scratch file, not to the person's own log.
     static var overrideURLForTesting: URL?
 
-    private static var logURL: URL {
+    static var logURL: URL {
         if let overrideURLForTesting { return overrideURLForTesting }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RoamSwitch", isDirectory: true)
+        let base = StorePaths.roamSwitch
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appendingPathComponent("mcp_tool_call_log.jsonl")
     }

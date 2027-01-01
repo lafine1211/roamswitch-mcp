@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -174,7 +174,7 @@ enum DependencySourceScan {
     /// package-lock.json / npm-shrinkwrap.json (lockfile v1 `dependencies`, v2 and v3 `packages`).
     static func resolvedEntries(packageLock text: String) -> [ResolvedEntry] {
         guard let data = text.data(using: .utf8),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+              let root = (try? OutsideJSON.object(with: data)) as? [String: Any] else { return [] }
         var out: [ResolvedEntry] = []
         if let packages = root["packages"] as? [String: Any] {
             for (key, value) in packages {
@@ -363,7 +363,7 @@ enum DependencySourceScan {
     /// tool or none.
     static func pnpmMajor(packageJSON text: String) -> Int? {
         guard let data = text.data(using: .utf8),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let root = (try? OutsideJSON.object(with: data)) as? [String: Any],
               let manager = root["packageManager"] as? String, manager.hasPrefix("pnpm@") else { return nil }
         return Int(manager.dropFirst("pnpm@".count).prefix { $0.isNumber })
     }
@@ -373,7 +373,7 @@ enum DependencySourceScan {
     /// names another tool or none.
     static func yarnWaitsByDefault(packageJSON text: String) -> Bool? {
         guard let data = text.data(using: .utf8),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let root = (try? OutsideJSON.object(with: data)) as? [String: Any],
               let manager = root["packageManager"] as? String, manager.hasPrefix("yarn@") else { return nil }
         let parts = manager.dropFirst("yarn@".count).split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2, let major = Int(parts[0].prefix { $0.isNumber }),
@@ -419,6 +419,13 @@ enum DependencySourceScan {
 
     private static func readText(_ path: String) -> String? {
         SafeScanFS.readRegularFile(atPath: path, maxBytes: SafeScanFS.maxFileBytes).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// `package.json` の本文。段数の上限を超えたものは、読めなかったものに数える。
+    private static func readManifest(_ path: String) -> String? {
+        guard let text = readText(path) else { return nil }
+        if OutsideJSON.exceedsLimit(Data(text.utf8)) { SafeScanFS.noteUnreadable(path, .shape) }
+        return text
     }
 
     /// What the files that apply to a lockfile in `directory` say about the wait: project files from `directory`
@@ -470,10 +477,10 @@ enum DependencySourceScan {
         let setting = releaseAgeSetting(manager: manager, directory: directory, root: root, home: home)
         if setting == .active { return nil }
         if manager == "pnpm", setting != .disabled,
-           let major = readText((directory as NSString).appendingPathComponent("package.json")).flatMap(pnpmMajor(packageJSON:)),
+           let major = readManifest((directory as NSString).appendingPathComponent("package.json")).flatMap(pnpmMajor(packageJSON:)),
            major >= 11 { return nil }
         if manager == "yarn", setting != .disabled,
-           readText((directory as NSString).appendingPathComponent("package.json")).flatMap(yarnWaitsByDefault(packageJSON:)) == true { return nil }
+           readManifest((directory as NSString).appendingPathComponent("package.json")).flatMap(yarnWaitsByDefault(packageJSON:)) == true { return nil }
         return Finding(kind: .releaseAgeGateMissing, file: lockfile, line: nil, host: "", scope: nil, packageCount: 0,
                        manager: manager, explicitlyDisabled: setting == .disabled)
     }
@@ -538,7 +545,7 @@ enum DependencySourceScan {
             }
             let isPip = isRequirementsFile(name) || name == "pip.conf" || name == "pyproject.toml" || name == "uv.toml"
             guard isPip || npmLockfiles.contains(name),
-                  let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes),
+                  let data = SafeScanFS.readRegularFile(atPath: entry.path, maxBytes: SafeScanFS.maxLockfileBytes, countOversize: true),
                   let text = String(data: data, encoding: .utf8) else { continue }
             if isPip {
                 let hits: [LineHost]
@@ -553,7 +560,10 @@ enum DependencySourceScan {
                 switch name {
                 case "yarn.lock": entries = resolvedEntries(yarnLock: text)
                 case "pnpm-lock.yaml": entries = resolvedEntries(pnpmLock: text)
-                default: entries = resolvedEntries(packageLock: text)
+                default:
+                    if OutsideJSON.exceedsLimit(Data(text.utf8)) { SafeScanFS.noteUnreadable(entry.path, .shape) }
+                    entries = resolvedEntries(packageLock: text)
+                    if entries.isEmpty { _ = SafeScanFS.noteBrokenLockfile(text, path: entry.path) }
                 }
                 if let manager = gateManager(lockfile: name, lockfileText: text),
                    let finding = releaseAgeFinding(manager: manager, lockfile: entry.path, root: scopeRoot, home: home) {

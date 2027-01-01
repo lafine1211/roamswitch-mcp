@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -110,8 +110,99 @@ final class ForensicChainTests: XCTestCase {
         let payload = ForensicCaptureManager.bundlesPayload(root: root)
         XCTAssertFalse(payload.chainOk)
         XCTAssertEqual(payload.chainBrokenAt, "20261020T000100Z-b")
-        // A broken chain is not extended: a new bundle would hide where it broke.
-        XCTAssertFalse(ForensicChain.record(root: root, bundleName: "x", capturedAt: "t", manifestData: Data("{}".utf8), logToSystem: false))
+        // つながっていない記録には足さない。別の名前で残し、新しい記録に足す。
+        let broken = try Data(contentsOf: log)
+        try makeBundle("20261020T000200Z-c", in: root, capturedAt: "2026-10-20T00:02:00Z")
+        let kept = ForensicChain.keptLogNames(root: root)
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(kept[0])), broken, "残した記録は 1 バイトも変えない")
+        let after = ForensicCaptureManager.bundlesPayload(root: root)
+        XCTAssertTrue(after.chainOk)
+        XCTAssertEqual(after.earlierBrokenLogs, [MCPBrokenEvidenceLogPayload(file: kept[0], sha256: ForensicChain.sha256Hex(broken), status: "kept",
+                                                                             brokenAt: "20261020T000100Z-b")])
+        XCTAssertEqual(integrity(root)["20261020T000200Z-c"], "verified")
+    }
+
+    /// 記録の途中の 1 行を書き換えて、つながらなくする。
+    private func breakLog(_ root: URL, line: Int) throws {
+        let log = root.appendingPathComponent(ForensicChain.fileName)
+        var lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        var f = lines[line].split(separator: " ").map(String.init)
+        f[2] = String(repeating: "a", count: 64)
+        lines[line] = f.joined(separator: " ")
+        try (lines.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+    }
+
+    func testANewLogNamesTheBrokenOneAndItsBundlesAreStillJudged() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = try makeBundle("20261020T000000Z-a", in: root, startMark: true)
+        try makeBundle("20261020T000100Z-b", in: root, capturedAt: "2026-10-20T00:01:00Z")
+        let oldHead = try XCTUnwrap(ForensicChain.load(root: root).entries.dropFirst().first)
+        try breakLog(root, line: 2)
+        ForensicChain.startOverIfBroken(root: root, now: try XCTUnwrap(ForensicChain.date(fromISO: "2026-10-20T01:00:00Z")), logToSystem: false)
+
+        let chain = ForensicChain.load(root: root)
+        XCTAssertTrue(chain.chainOK)
+        XCTAssertEqual(chain.kept.map(\.status), [.kept])
+        XCTAssertEqual(chain.entries.map(\.bundle), [ForensicChain.startMarkBundle, ForensicChain.keptLogMark + chain.kept[0].name])
+        XCTAssertTrue(chain.bundleEntries.isEmpty, "残した記録を指す行は、バンドルの行ではない")
+        // つながっている部分にあるバンドルは、これまでどおり確かめる。切れた所より後のバンドルは、確かめられない。
+        XCTAssertEqual(integrity(root), ["20261020T000000Z-a": "verified", "20261020T000100Z-b": "chain_broken"])
+        XCTAssertEqual(ForensicCaptureManager.bundlesPayload(root: root).missingBundles, [])
+        let checked = ForensicChain.check(refs: ["20261020T000000Z-a", "20261020T000100Z-b"].map { ContainmentEvidenceRef(bundle: $0, artifact: "manifest.json", sha256: nil) },
+                                          root: root, chain: chain)
+        XCTAssertEqual(checked.map(\.status), ["matches", "chain_broken"])
+        XCTAssertEqual(checked[1].chainBrokenAt, "20261020T000100Z-b")
+        // 切れる前に控えた先頭は、消されたとも書き換えられたとも言わない。
+        XCTAssertEqual(ForensicChain.checkWitness("2:\(oldHead.chain)", chain: chain), "in_broken_log")
+        XCTAssertEqual(ForensicChain.checkWitness("2:\(String(repeating: "b", count: 64))", chain: chain), "diverged")
+        // 消えたバンドルは、残した記録からも分かる。
+        try FileManager.default.removeItem(at: a)
+        XCTAssertEqual(ForensicCaptureManager.bundlesPayload(root: root).missingBundles, ["20261020T000000Z-a"])
+        // つながっている記録では、何もしない。
+        ForensicChain.startOverIfBroken(root: root, logToSystem: false)
+        XCTAssertEqual(ForensicChain.keptLogNames(root: root).count, 1)
+    }
+
+    func testAKeptLogThatIsChangedOrDeletedIsNoticed() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeBundle("20261020T000000Z-a", in: root, startMark: true)
+        try breakLog(root, line: 1)
+        ForensicChain.startOverIfBroken(root: root, logToSystem: false)
+        let kept = root.appendingPathComponent(ForensicChain.keptLogNames(root: root)[0])
+        let handle = try FileHandle(forWritingTo: kept)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("x\n".utf8))
+        try handle.close()
+        XCTAssertEqual(ForensicCaptureManager.bundlesPayload(root: root).earlierBrokenLogs?.map(\.status), ["altered"])
+        try FileManager.default.removeItem(at: kept)
+        XCTAssertEqual(ForensicCaptureManager.bundlesPayload(root: root).earlierBrokenLogs?.map(\.status), ["missing"])
+        XCTAssertEqual(integrity(root), ["20261020T000000Z-a": "chain_broken"])
+    }
+
+    /// 名前を変えた後、新しい記録を置く前に電源が切れた場合。
+    func testALogStartedAfterACrashInBetweenStillNamesTheKeptOne() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeBundle("20261020T000000Z-a", in: root)
+        try breakLog(root, line: 0)
+        ForensicChain.startOverIfBroken(root: root, logToSystem: false)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(ForensicChain.fileName))
+        XCTAssertEqual(ForensicChain.load(root: root).kept.map(\.status), [.notRecorded])
+        try makeBundle("20261020T000100Z-b", in: root, capturedAt: "2026-10-20T00:01:00Z", startMark: true)
+        XCTAssertEqual(ForensicChain.load(root: root).kept.map(\.status), [.kept])
+        XCTAssertEqual(integrity(root)["20261020T000100Z-b"], "verified")
+    }
+
+    func testBytesThatAreNotTextBreakTheLogInsteadOfReadingAsAnEmptyOne() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeBundle("20261020T000000Z-a", in: root)
+        let log = root.appendingPathComponent(ForensicChain.fileName)
+        try (Data([0xFF, 0xFE, 0x0A]) + (try Data(contentsOf: log))).write(to: log)
+        XCTAssertFalse(ForensicChain.load(root: root).chainOK)
     }
 
     func testABundleWithNoLineIsNotAnchoredAndAnOldBundleStaysReadable() throws {
@@ -275,6 +366,22 @@ final class ForensicChainTests: XCTestCase {
         XCTAssertEqual(status(try refsByName("not-a-time"), root).first?.status, "not_anchored")
     }
 
+    /// 記録が途中で切れているだけのとき、切れた所から後のバンドルを「行が消された」とは言わない。
+    func testABreakInTheLogInUseIsNotCalledARemovedLine() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeBundle("20261020T000000Z-a", in: root, startMark: true)
+        try makeBundle("20261020T000100Z-b", in: root, capturedAt: "2026-10-20T00:01:00Z")
+        try makeBundle("20261020T000200Z-c", in: root, capturedAt: "2026-10-20T00:02:00Z")
+        let old = root.appendingPathComponent("20261019T000000Z-old")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try JSONEncoder().encode(ForensicManifest(capturedAt: "2026-10-19T00:00:00Z", reason: "old", suspectedPID: nil, artifacts: [])).write(to: old.appendingPathComponent("manifest.json"))
+        try breakLog(root, line: 2)
+        XCTAssertFalse(ForensicCaptureManager.bundlesPayload(root: root).chainOk)
+        XCTAssertEqual(integrity(root), ["20261020T000000Z-a": "verified", "20261020T000100Z-b": "chain_broken",
+                                         "20261020T000200Z-c": "chain_broken", "20261019T000000Z-old": "not_anchored"])
+    }
+
     func testWithoutAStartMarkACutOffTailLineStaysNotAnchored() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -411,5 +518,45 @@ final class ForensicChainTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try makeBundle("20261020T000000Z-a", in: root, startMark: true)
         XCTAssertEqual(integrity(root), ["20261020T000000Z-a": "verified"])
+    }
+
+    /// 読めない記録は、書き換えられたとも、証拠がないとも言わない。
+    func testAnUnreadableLogOrFolderIsSaidAndNotCalledBroken() throws {
+        let root = try makeRoot()
+        defer { chmod(root.path, 0o755); try? FileManager.default.removeItem(at: root) }
+        let none = ForensicCaptureManager.bundlesPayload(root: root.appendingPathComponent("never"))
+        XCTAssertTrue(none.chainOk)
+        XCTAssertNil(none.folderUnreadable)
+        XCTAssertNil(none.chainUnreadable)
+        let bundle = "20261020T000000Z-a"
+        let dir = try makeBundle(bundle, in: root, startMark: true)
+        let log = root.appendingPathComponent(ForensicChain.fileName)
+        let ok = ForensicCaptureManager.bundlesPayload(root: root, witness: "1:" + String(repeating: "a", count: 64))
+        XCTAssertTrue(ok.chainOk)
+        XCTAssertNil(ok.chainUnreadable)
+        XCTAssertNil(ok.unreadableBundles)
+        XCTAssertEqual(ok.chainWitness, "diverged")
+
+        chmod(log.path, 0)
+        let p = ForensicCaptureManager.bundlesPayload(root: root, witness: "1:" + String(repeating: "a", count: 64))
+        XCTAssertFalse(p.chainOk)
+        XCTAssertEqual(p.chainUnreadable, true)
+        XCTAssertNil(p.chainBrokenAt)
+        XCTAssertEqual(p.chainWitness, "chain_unreadable")
+        XCTAssertEqual(p.bundles.map(\.integrity), ["unchecked"])
+        let refs = [ContainmentEvidenceRef(bundle: bundle, artifact: "manifest.json", sha256: "x")]
+        XCTAssertEqual(ForensicChain.check(refs: refs, root: root, chain: ForensicChain.load(root: root)).map(\.status), ["unchecked"])
+        chmod(log.path, 0o600)
+
+        chmod(dir.appendingPathComponent("process_list.txt").path, 0)
+        XCTAssertEqual(integrity(root), [bundle: "artifact_unreadable:process_list"])
+        chmod(dir.appendingPathComponent("manifest.json").path, 0)
+        XCTAssertEqual(ForensicCaptureManager.bundlesPayload(root: root).unreadableBundles, [bundle])
+
+        chmod(root.path, 0)
+        let closed = ForensicCaptureManager.bundlesPayload(root: root)
+        XCTAssertTrue(closed.bundles.isEmpty)
+        XCTAssertEqual(closed.folderUnreadable, true)
+        XCTAssertEqual(closed.chainUnreadable, true)
     }
 }

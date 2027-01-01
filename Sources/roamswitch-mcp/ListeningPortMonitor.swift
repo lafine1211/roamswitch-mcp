@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -348,19 +348,7 @@ extension ListeningPortMonitor {
                 let r = proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &si, Int32(MemoryLayout<socket_fdinfo>.size))
                 guard r == Int32(MemoryLayout<socket_fdinfo>.size) else { continue }
 
-                let ini: in_sockinfo
-                if udp {
-                    // A bound UDP socket is SOCKINFO_IN; a non-zero foreign port means connected (a client).
-                    guard si.psi.soi_kind == Int32(SOCKINFO_IN), si.psi.soi_protocol == Int32(IPPROTO_UDP) else { continue }
-                    ini = si.psi.soi_proto.pri_in
-                    guard ini.insi_fport == 0 else { continue }
-                } else {
-                    guard si.psi.soi_kind == Int32(SOCKINFO_TCP),
-                          si.psi.soi_proto.pri_tcp.tcpsi_state == Int32(TSI_S_LISTEN) else { continue }
-                    ini = si.psi.soi_proto.pri_tcp.tcpsi_ini
-                }
-                let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: ini.insi_lport)))
-                guard port > 0 else { continue }
+                guard let (port, host) = Self.listening(si, udp: udp) else { continue }
 
                 if name == nil {
                     var nameBuf = [CChar](repeating: 0, count: 64)
@@ -370,7 +358,6 @@ extension ListeningPortMonitor {
                     if proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count)) > 0 { path = String(cString: pathBuf) }
                 }
                 let command = (name?.isEmpty == false ? name : path.map { ($0 as NSString).lastPathComponent }) ?? "unknown"
-                let host = Self.bindHost(of: ini)
                 let key = "\(udp ? "udp" : "tcp"):\(command):\(port):\(pid):\(host)"
                 guard seen.insert(key).inserted else { continue }
                 results.append(ListeningPortInfo(
@@ -385,6 +372,24 @@ extension ListeningPortMonitor {
             }
         }
         return results
+    }
+
+    /// 1 つのソケットの情報が待ち受けなら、そのポートとアドレス(`lsof` の書き方)。
+    static func listening(_ si: socket_fdinfo, udp: Bool) -> (port: Int, host: String)? {
+        let ini: in_sockinfo
+        if udp {
+            // A bound UDP socket is SOCKINFO_IN; a non-zero foreign port means connected (a client).
+            guard si.psi.soi_kind == Int32(SOCKINFO_IN), si.psi.soi_protocol == Int32(IPPROTO_UDP) else { return nil }
+            ini = si.psi.soi_proto.pri_in
+            guard ini.insi_fport == 0 else { return nil }
+        } else {
+            guard si.psi.soi_kind == Int32(SOCKINFO_TCP),
+                  si.psi.soi_proto.pri_tcp.tcpsi_state == Int32(TSI_S_LISTEN) else { return nil }
+            ini = si.psi.soi_proto.pri_tcp.tcpsi_ini
+        }
+        let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: ini.insi_lport)))
+        guard port > 0 else { return nil }
+        return (port, bindHost(of: ini))
     }
 
     /// The address as `lsof` prints it: `*` for a wildcard, `[::1]` for IPv6.

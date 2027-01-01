@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -140,9 +140,9 @@ public enum ProtectionPresetTable {
     /// Light, balanced, standard, maximum.
     public static let settings: [PresetSetting] = [
         // ---- Detection that runs in the app (Pro) ----
-        proDefault("portAnomalyGuard", "PortAnomalyGuardEnabled", "未知のリスニングポートの自動遮断", [true, true, true, true]),
-        proDefault("portScanGuard", "PortScanGuardEnabled", "着信ポートスキャンの検知", [false, true, true, true]),
-        proDefault("sshGuard", "SSHGuardEnabled", "SSH総当たり検知", [true, true, true, true]),
+        proDefault("portAnomalyGuard", "PortAnomalyGuardEnabled", "未知のリスニングポートを自動遮断", [true, true, true, true]),
+        proDefault("portScanGuard", "PortScanGuardEnabled", "着信ポートスキャン検知", [false, true, true, true]),
+        proDefault("sshGuard", "SSHGuardEnabled", "SSH総当たりの検知と遮断", [true, true, true, true]),
         proDefault("ransomwareCanaryGuard", "RansomwareCanaryGuardEnabled", "ランサムウェアおとりファイル検知", [true, true, true, true]),
         proDefault("ransomwareEntropyGuard", "RansomwareEntropyGuardEnabled", "汎用ランサムウェア検知(エントロピー解析)", [false, true, true, true]),
         // The set-evidence rule records, it does not freeze (shadow). Only the light preset turns it off; no preset writes enforce.
@@ -170,25 +170,25 @@ public enum ProtectionPresetTable {
               risks: [.falsePositive], warning: "ダウンロードしたものを、開発者が配るためのビルドや、アプリの入れ替えで扱うと、通知が出ることがあります。"),
         // On in every preset, as the key is on unless switched off: every 30 minutes it compares the extensions of the Chromium
         // browsers with the state the person accepted, and does nothing until one was accepted (added after the table).
-        onUnlessOff("browserExtensionWatch", "BrowserExtensionWatchEnabled", "ブラウザ拡張の権限(Chromium 系)", [true, true, true, true]),
+        onUnlessOff("browserExtensionWatch", "BrowserExtensionWatchEnabled", "ブラウザ拡張の権限を点検", [true, true, true, true]),
         proDefault("scheduledLogAudit", "ScheduledLogAuditEnabled", "定期ログ監査", [false, true, true, true]),
-        proDefault("criticalPathFim", "CriticalPathFimEnabled", "重要システムファイルの改ざん監視", [true, true, true, true]),
-        proDefault("lockfileTamperGuard", "LockfileTamperGuardEnabled", "依存関係ロックファイルの改ざん監視", [true, true, true, true]),
-        proDefault("reverseShellWatch", "ReverseShellWatchEnabled", "リバースシェルの常時監視", [true, true, true, true]),
+        proDefault("criticalPathFim", "CriticalPathFimEnabled", "重要システムファイルの改ざんを定期監視", [true, true, true, true]),
+        proDefault("lockfileTamperGuard", "LockfileTamperGuardEnabled", "依存関係ロックファイルの改ざんを定期監視", [true, true, true, true]),
+        proDefault("reverseShellWatch", "ReverseShellWatchEnabled", "リバースシェルを常時監視", [true, true, true, true]),
         optIn("reverseShellIncludePrivate", "ReverseShellWatch.IncludePrivateV1", "リバースシェル検知: ローカルネットワーク内の接続先も対象にする",
               [false, false, false, true], risks: [.falsePositive],
               warning: "ssh の ProxyCommand、リモート開発、コンテナの通信でも通知が出ます。"),
         // On in every preset: it costs something only when a program starts from the home or temporary folders (the kernel
         // drops every other start before it reaches the extension), a clean file is remembered for 60 seconds, and Linux
         // has it on by default. Without the extension's approval and Full Disk Access it does nothing and says so.
-        proDefault("preExecBlock", "PreExecBlockEnabled", "実行前のブロック", [true, true, true, true]),
-        proDefault("networkSettingsWatch", "NetworkSettingsWatchEnabled", "ネットワーク設定の変化の監視", [true, true, true, true]),
-        proDefault("arpSpoofAutoContainment", "ARPSpoofAutoContainmentEnabled", "ARPスプーフィング検知時の自動遮断", [true, true, true, true]),
-        proDefault("runtimeThreatContainment", "RuntimeThreatContainmentEnabled", "XProtectが検知したときの自動遮断", [true, true, true, true]),
-        optIn("clickFixGuard", "ClickFixGuardEnabled", "ClickFixガード（不審なコマンド検知）", [false, false, true, true],
+        proDefault("preExecBlock", "PreExecBlockEnabled", "実行前のブロック(内容で確定した脅威)", [true, true, true, true]),
+        proDefault("networkSettingsWatch", "NetworkSettingsWatchEnabled", "ネットワーク設定の変化を監視", [true, true, true, true]),
+        proDefault("arpSpoofAutoContainment", "ARPSpoofAutoContainmentEnabled", "ARPスプーフィング（なりすまし通信）検知時に自動遮断", [true, true, true, true]),
+        proDefault("runtimeThreatContainment", "RuntimeThreatContainmentEnabled", "XProtectのマルウェア検知時に自動でネットワーク遮断", [true, true, true, true]),
+        optIn("clickFixGuard", "ClickFixGuardEnabled", "不審なTerminalコマンド(ClickFix対策)検知時に自動遮断", [false, false, true, true],
               risks: [.isolates, .falsePositive], warning: "コマンドの履歴にClickFixの形が見つかると、ネットワークが自動で隔離される(Air-Gap)ので、誤検知でも通信が止まります。",
               warnIn: [.standard, .maximum]),
-        optIn("dockerEventGuard", "DockerEventGuardEnabled", "Dockerリスク検知", [false, false, false, true], risks: [.falsePositive],
+        optIn("dockerEventGuard", "DockerEventGuardEnabled", "Dockerの特権コンテナ・docker.sockマウントを検知", [false, false, false, true], risks: [.falsePositive],
               warning: "開発では日常的な docker.sock のマウントや特権コンテナでも通知が出ます。"),
         // ---- Records (Pro; the process record needs Full Disk Access) ----
         optIn("execRecorder", "ExecRecorder.Enabled", "プロセス実行の記録", [false, false, true, true], warning: "フルディスクアクセスの許可が要ります。コマンドの引数に機密が含まれることがあります。ヘルパーの解析プロセスが、2GB前後のメモリを使うことがあります。",
@@ -200,10 +200,10 @@ public enum ProtectionPresetTable {
         row("execMaxAgeDays", "ExecRecorder.MaxAgeDays", "プロセス実行の記録の保存日数", unset: .int(14), ints([7, 14, 30, 30]),
             allowed: ints([3, 7, 14, 30, 60])),
         // ---- File guards (Pro; on unless turned off) ----
-        onUnlessOff("webMailDownloadGuard", "WebMailDownloadGuardEnabled", "ダウンロードの自動スキャン", [true, true, true, true]),
-        onUnlessOff("persistenceMonitor", "PersistenceMonitorEnabled", "自動起動登録(LaunchAgent/Daemon)の監視", [true, true, true, true]),
+        onUnlessOff("webMailDownloadGuard", "WebMailDownloadGuardEnabled", "Web・メール保護 (ダウンロード自動スキャン)", [true, true, true, true]),
+        onUnlessOff("persistenceMonitor", "PersistenceMonitorEnabled", "新規の自動起動登録(LaunchAgent/Daemon)を監視", [true, true, true, true]),
         // ---- Network ----
-        onUnlessOff("dnsThreatGuard", "DNSThreatGuardEnabled", "DNS脅威保護", [true, true, true, true]),
+        onUnlessOff("dnsThreatGuard", "DNSThreatGuardEnabled", "DNS脅威保護 (悪質サイト・C2遮断)", [true, true, true, true]),
         row("dnsThreatGuardScope", "DNSThreatGuardScope", "DNS脅威保護の適用範囲", unset: .string("awayOnly"),
             strs(["awayOnly", "awayOnly", "awayOnly", "always"]), risks: [.stopsWork, .sendsOut],
             warning: "自宅でも常にDNSをプロバイダ経由にします。ルーター名や社内の名前が引けなくなることがあり、問い合わせが常に外へ出ます。",
@@ -212,27 +212,27 @@ public enum ProtectionPresetTable {
             allowed: strs(["off", "warn", "block"])),
         onUnlessOff("linkGuardFeedUpdates", "LinkGuardUpdatesEnabled", "リンク保護の一覧の自動更新", [true, true, true, true]),
         // ---- Notices that run in the app ----
-        onUnlessOff("secretLeakClipboardAuditor", "SecretLeakAuditorEnabled", "クリップボードの確認", [false, true, true, true], free: true),
-        onUnlessOff("agentSetupWatch", "AgentSetupWatchEnabled", "AIエージェント設定の変更の通知", [true, true, true, true]),
-        onUnlessOff("npmSupplyWatch", "NpmSupplyWatchEnabled", "npm の依存関係の自動確認", [true, true, true, true]),
-        onUnlessOff("dependencyWatch", "DependencyWatchEnabled", "依存パッケージの脆弱性の自動確認", [true, true, true, true]),
-        onUnlessOff("configRegressionNotice", "ConfigRegressionNoticeEnabled", "設定が弱くなったときの通知", [true, true, true, true]),
-        onUnlessOff("devicePostureTrust", "DevicePosture.Enabled", "侵害の兆候での、ネットワークの保護レベルの標準保護への切り替え", [true, true, true, true]),
+        onUnlessOff("secretLeakClipboardAuditor", "SecretLeakAuditorEnabled", "クリップボードの機密情報の確認", [false, true, true, true], free: true),
+        onUnlessOff("agentSetupWatch", "AgentSetupWatchEnabled", "AIエージェント設定の変更を自動で知らせる", [true, true, true, true]),
+        onUnlessOff("npmSupplyWatch", "NpmSupplyWatchEnabled", "npm の依存関係を自動で確認", [true, true, true, true]),
+        onUnlessOff("dependencyWatch", "DependencyWatchEnabled", "依存パッケージの脆弱性を自動で確認", [true, true, true, true]),
+        onUnlessOff("configRegressionNotice", "ConfigRegressionNoticeEnabled", "設定が弱くなったら通知", [true, true, true, true]),
+        onUnlessOff("devicePostureTrust", "DevicePosture.Enabled", "侵害の兆候があるとき、信頼ネットワークの保護レベルを標準保護にする", [true, true, true, true]),
         row("devicePostureWindowHours", "DevicePosture.WindowHours", "侵害の兆候を数える期間(時間)", unset: .int(6), ints([6, 6, 6, 24]), risks: [.stopsWork],
             warning: "侵害の兆候のあと、信頼ネットワークの保護レベルが標準保護に下がる時間が、最大24時間に延びます。"),
         // ---- Choices that send something out ----
-        optIn("activeVulnScan", "ActiveVulnScanEnabled", "実証型脆弱性診断", [false, false, false, true], risks: [.sendsOut],
+        optIn("activeVulnScan", "ActiveVulnScanEnabled", "実証型脆弱性診断（能動的到達確認）", [false, false, false, true], risks: [.sendsOut],
               warning: "脆弱性の一覧(CVEマップ)を毎日取得する通信が始まります。診断そのものは、このMacの127.0.0.1にだけ送ります。"),
         optIn("npmAuditSignatures", "NpmAuditSignaturesEnabled", "npm署名/provenance検証", [false, false, false, true], risks: [.sendsOut],
               warning: "実行のたびに npmjs.com へ接続します。"),
         // ---- Choices that stop the person's work ----
-        optIn("usbKeyboardGuard", "USBKeyboardGuardEnabled", "BadUSB / 物理キーボード承認ガード", [false, false, false, true], risks: [.stopsWork],
+        optIn("usbKeyboardGuard", "USBKeyboardGuardEnabled", "不正USB / BadUSB物理ポートガード", [false, false, false, true], risks: [.stopsWork],
               warning: "承認するまで、新しいUSBキーボードは使えません。アクセシビリティの許可が要ります。", needs: .accessibility),
-        optIn("usbStorageGuard", "USBStorageGuardEnabled", "USBストレージの自動遮断", [false, false, false, true], risks: [.stopsWork],
-              warning: "許可リストにないUSBメモリは読み取り専用になり、確認が毎回出ます。"),
-        optIn("bluetoothGuard", "BluetoothGuardEnabled", "Bluetoothの自動オフ", [false, false, false, true], risks: [.stopsWork],
+        optIn("usbStorageGuard", "USBStorageGuardEnabled", "不正USBストレージ自動遮断", [false, false, false, true], risks: [.stopsWork],
+              warning: "許可リストにないUSBメモリは、確認に答えるまで使えません。確認は毎回出ます。"),
+        optIn("bluetoothGuard", "BluetoothGuardEnabled", "未信頼ネットワークでBluetoothを自動オフ", [false, false, false, true], risks: [.stopsWork],
               warning: "未登録のネットワークでBluetoothが切れ、AirPodsなども止まります。blueutil(Homebrew)が要ります。", needs: .blueutil),
-        optIn("gatewayARPLock", "GatewayARPLockEnabled", "ゲートウェイARP/NDPの固定", [false, false, false, true], risks: [.stopsWork],
+        optIn("gatewayARPLock", "GatewayARPLockEnabled", "未信頼ネットワークでゲートウェイのARP/NDPを固定（予防）", [false, false, false, true], risks: [.stopsWork],
               warning: "ルーターを交換したあとなど、古い固定のせいで接続できなくなることがあります。"),
         row("webRulesQuarantineLevel", "WebRules.QuarantineLevel", "Webシェル検知の自動隔離の範囲", unset: .string("critical"),
             strs(["critical", "critical", "critical", "high"]), risks: [.falsePositive, .stopsWork],
@@ -245,7 +245,7 @@ public enum ProtectionPresetTable {
         onUnlessOff("sentinelDailyClamAVScan", "Sentinel.DailyClamAVScanEnabled", "定期ClamAVスキャン(1日1回)", [false, true, true, true]),
         row("sentinelDiagnosisHours", "Sentinel.DiagnosisIntervalHours", "総合診断の間隔(時間)", unset: .int(4), ints([8, 4, 1, 1]), free: true,
             allowed: ints([1, 2, 4, 8, 24])),
-        onUnlessOff("webRulesDailyFolderScan", "WebRules.DailyFolderScanEnabled", "Web開発フォルダの日次スキャン", [false, true, true, true]),
+        onUnlessOff("webRulesDailyFolderScan", "WebRules.DailyFolderScanEnabled", "開発用Webフォルダの検査", [false, true, true, true]),
         row("startupScriptWalkSecs", "StartupScriptWatch.WalkIntervalSecs", "自動起動ファイルの走査間隔(秒)", unset: .int(60), ints([600, 300, 30, 30]),
             allowed: ints([30, 60, 300, 600])),
         row("dependencyWatchBackstopHours", "DependencyWatch.BackstopHours", "依存関係の定期確認の間隔(時間)", unset: .int(24), ints([72, 24, 6, 6]),
@@ -265,7 +265,7 @@ public enum ProtectionPresetTable {
 
     /// Keys a preset leaves alone, with the reason. The tests check that none of them is in the table.
     public static let untouchedKeys: [String] = [
-        "RoamSwitch.awaySecurityLevel", "RoamSwitch.trustedNetworks", "RoamSwitch.manualOverrideLevel", // the trust model
+        "RoamSwitch.awaySecurityLevel", "RoamSwitch.trustedNetworks", "RoamSwitch.manualOverrideLevel", "RoamSwitch.manualOverrideIsFloor", // the trust model
         "RoamSwitch.SSHGuard.MaxFailures", "RoamSwitch.SSHGuard.WindowSecs", "RoamSwitch.SSHGuard.ExemptList", // thresholds, user data
         "RoamSwitch.PortScanGuard.BlockEnabled", "RoamSwitch.SSHGuard.BlockEnabled",
         "RoamSwitch.WireGuardVPNEnabled", "RoamSwitch.VPNBackend", "RoamSwitch.SensorPairingEnabled",     // need a server or an address

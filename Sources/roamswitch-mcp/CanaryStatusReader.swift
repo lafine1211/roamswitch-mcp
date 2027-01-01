@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -29,17 +29,15 @@ enum CanaryStatusReader {
     /// scattered (dot-prefixed) into the real folders ransomware actually
     /// walks. Kept in sync with that function by hand; if the bait file set
     /// there changes, update here too.
-    private static func expectedCanaryPaths() -> [String] {
+    static func expectedCanaryPaths() -> [String] {
         let fm = FileManager.default
         var paths: [String] = []
-        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let dir = appSupport.appendingPathComponent("RoamSwitch/CanaryGuard", isDirectory: true)
-            for name in [
-                "financial_statement_2026.xlsx", "personal_vault_backup.kdbx",
-                "customer_database_export.csv", "project_source_archive.zip",
-            ] {
-                paths.append(dir.appendingPathComponent(name).path)
-            }
+        let canaryDir = StorePaths.roamSwitch.appendingPathComponent("CanaryGuard", isDirectory: true)
+        for name in [
+            "financial_statement_2026.xlsx", "personal_vault_backup.kdbx",
+            "customer_database_export.csv", "project_source_archive.zip",
+        ] {
+            paths.append(canaryDir.appendingPathComponent(name).path)
         }
         let scattered: [(FileManager.SearchPathDirectory, String)] = [
             (.documentDirectory, ".roamswitch_security_canary_do_not_delete.xlsx"),

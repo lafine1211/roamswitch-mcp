@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -35,9 +35,12 @@ private let forensicCaptureLog = Logger(subsystem: "com.tetsuharu.RoamSwitch", c
 /// technique as `RansomwareCanaryGuard.recentlyModifiedFiles`, duplicated
 /// per this codebase's established convention rather than shared).
 enum ForensicCaptureManager {
-    private static func evidenceRoot() -> URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        return appSupport.appendingPathComponent("RoamSwitch/incident-evidence", isDirectory: true)
+    /// 証拠の記録に 1 行足した後(足せなかった後も)に呼ぶ。アプリが、記録が切れていたことを知らせるために設定する
+    /// (`EvidenceChainNotice`)。MCP サーバーでは nil。
+    static var chainRecorded: ((URL) -> Void)?
+
+    static func evidenceRoot() -> URL? {
+        StorePaths.roamSwitch.appendingPathComponent("incident-evidence", isDirectory: true)
     }
 
     private static func shortID() -> String {
@@ -75,7 +78,7 @@ enum ForensicCaptureManager {
         do {
             try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
         } catch {
-            forensicCaptureLog.error("could not create evidence bundle directory: \(error.localizedDescription, privacy: .public)")
+            forensicCaptureLog.error("could not create evidence bundle directory: \(PublicLogText.trimmed(error.localizedDescription), privacy: .public)")
             return nil
         }
 
@@ -140,12 +143,13 @@ enum ForensicCaptureManager {
             if !ForensicChain.record(root: root, bundleName: bundleDir.lastPathComponent, capturedAt: manifest.capturedAt, manifestData: data) {
                 forensicCaptureLog.error("evidence anchor could not be written")
             }
+            chainRecorded?(root)
             if let trigger = triggerEventID {
                 linkToTimeline(trigger: trigger, bundleName: bundleDir.lastPathComponent, manifest: manifest, manifestData: data)
             }
         }
 
-        forensicCaptureLog.log("evidence bundle captured at \(bundleDir.path, privacy: .public)")
+        forensicCaptureLog.log("evidence bundle captured at \(PublicLogText.trimmed(bundleDir.path), privacy: .public)")
         return bundleDir
     }
 
@@ -326,8 +330,14 @@ enum ForensicCaptureManager {
     /// The same listing for an explicit evidence folder (what the tests use). Each bundle carries the result of
     /// checking it against the anchor chain and its own artifact hashes (`ForensicChain.integrity`).
     static func listBundles(root: URL, limit: Int = 20) -> [ForensicBundleSummary] {
+        listing(root: root, limit: limit).bundles
+    }
+
+    /// 一覧に、読めなかったことを添える。フォルダーがまだ無い(証拠を保存したことがない)のは、読めないことに数えない。
+    static func listing(root: URL, limit: Int = 20) -> (bundles: [ForensicBundleSummary], folderUnreadable: Bool, unreadableBundles: [String]) {
         guard let entries = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return []
+            var st = stat()
+            return ([], lstat(root.path, &st) == 0 || (errno != ENOENT && errno != ENOTDIR), [])
         }
         let chain = ForensicChain.load(root: root)
         let sorted = entries
@@ -336,9 +346,13 @@ enum ForensicCaptureManager {
                 lhsURL.lastPathComponent > rhsURL.lastPathComponent // bundle dir names are timestamp-prefixed, so lexical == chronological
             }
         var out: [ForensicBundleSummary] = []
+        var unread: [String] = []
         for dir in sorted.prefix(limit) {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
-                  let manifest = try? JSONDecoder().decode(ForensicManifest.self, from: data) else { continue }
+                  let manifest = try? JSONDecoder().decode(ForensicManifest.self, from: data) else {
+                unread.append(dir.lastPathComponent)
+                continue
+            }
             out.append(ForensicBundleSummary(
                 bundleDir: dir.path,
                 capturedAt: manifest.capturedAt,
@@ -349,7 +363,7 @@ enum ForensicCaptureManager {
                 integrity: ForensicChain.integrity(bundleDir: dir, manifestData: data, manifest: manifest, chain: chain)
             ))
         }
-        return out
+        return (out, false, unread)
     }
 
     /// What `get_forensic_evidence_bundles` returns: the listing plus the state of the chain as a whole.
@@ -378,13 +392,27 @@ enum ForensicCaptureManager {
         return ForensicChain.check(refs: refs, root: root, chain: ForensicChain.load(root: root))
     }
 
+    /// 以前につながらなくなって残した記録の一覧。なければ nil。
+    static func brokenLogsPayload(_ chain: ForensicChain.Loaded) -> [MCPBrokenEvidenceLogPayload]? {
+        chain.kept.isEmpty ? nil : chain.kept.map {
+            MCPBrokenEvidenceLogPayload(file: $0.name, sha256: $0.sha256, status: $0.status.rawValue, brokenAt: $0.brokenAt)
+        }
+    }
+
+    static func brokenLogsPayload() -> [MCPBrokenEvidenceLogPayload]? {
+        evidenceRoot().flatMap { brokenLogsPayload(ForensicChain.load(root: $0)) }
+    }
+
     static func bundlesPayload(root: URL, limit: Int = 20, witness: String? = nil) -> MCPForensicEvidenceBundlesPayload {
         let chain = ForensicChain.load(root: root)
         let end = chainEnd(root: root, witness: witness)
+        let list = listing(root: root, limit: limit)
         return MCPForensicEvidenceBundlesPayload(
-            bundles: listBundles(root: root, limit: limit), chainOk: chain.chainOK, chainBrokenAt: chain.brokenAt,
+            bundles: list.bundles, chainOk: chain.chainOK && !chain.unreadable, chainBrokenAt: chain.brokenAt,
             missingBundles: ForensicChain.missingBundles(root: root, chain: chain),
-            chainHead: end.head, chainWitness: end.witness
+            chainHead: end.head, chainWitness: end.witness, earlierBrokenLogs: brokenLogsPayload(chain),
+            chainUnreadable: chain.unreadable ? true : nil, folderUnreadable: list.folderUnreadable ? true : nil,
+            unreadableBundles: list.unreadableBundles.isEmpty ? nil : list.unreadableBundles
         )
     }
 
@@ -476,7 +504,8 @@ public struct ForensicBundleSummary: Codable, Equatable {
     public let capturedArtifactCount: Int
     public let skippedArtifactCount: Int
     /// `verified`, `manifest_altered`, `artifact_altered:<name>`, `artifact_missing:<name>`, `anchor_removed` (the chain has
-    /// a start mark and the bundle was captured after it, but its line is gone) or `not_anchored` (a bundle with no entry in
+    /// a start mark and the bundle was captured after it, but its line is gone), `chain_broken` (the log is broken, or was
+    /// and is kept under another name, and the bundle has no line in the part that can be read) or `not_anchored` (a bundle with no entry in
     /// the chain: captured before the chain existed, or the chain has no start mark).
     public var integrity: String = "not_anchored"
 }
@@ -493,8 +522,18 @@ public struct ForensicBundleSummary: Codable, Equatable {
 /// - The head of the chain (`seq`, the number of lines, and the hash of the last one) can be kept outside this Mac, and
 ///   a later `witness` (`SEQ:HASH`) is checked against the log: a log cut back to fewer lines is `truncated`, one
 ///   whose line `SEQ` differs is `diverged`. The head of each new line is also written to the system log.
+///
+/// 記録が途中でつながらなくなったとき(書き換えのほか、2 つの証拠を同時に保存できた以前の版でも起きる)は、その記録を
+/// 別の名前で残し、新しい記録を始める。新しい記録の始まりに、残した記録の名前と SHA-256 を書くので、残した記録を後から
+/// 変えたり消したりしても分かる。残した記録は消さない。
 enum ForensicChain {
     static let fileName = "chain.log"
+    /// 残した記録の名前: `chain-broken-<日時>-<SHA-256 の先頭 8 桁>.log`。
+    static let keptLogPrefix = "chain-broken-"
+    /// 残した記録を指す行の「バンドル名」の始まり。後ろに残した記録の名前が付く。
+    static let keptLogMark = "@broken:"
+    /// 残す記録の数の上限。これを超えたら新しい記録を始めず、つながっていないままにして知らせる。
+    static let maxKeptLogs = 20
     static let genesis = "GENESIS"
     /// The bundle name of the start mark. No real bundle has it (bundle names start with a time).
     static let startMarkBundle = "@genesis"
@@ -506,6 +545,31 @@ enum ForensicChain {
         let manifestSHA: String
         let prev: String
         let chain: String
+        /// 始まりの印と、残した記録を指す行。証拠のバンドルの行ではない(バンドル名は日時で始まる)。
+        var isMark: Bool { bundle.hasPrefix("@") }
+    }
+
+    /// 途中でつながらなくなって、別の名前で残した記録。
+    struct KeptLog: Equatable {
+        enum Status: String {
+            /// 今の記録に書いてある SHA-256 と同じ。
+            case kept
+            /// 残した後で変わっている。
+            case altered
+            /// 今の記録に名前があるのに、フォルダーにない。
+            case missing
+            /// フォルダーにあるが、今の記録に名前がない。
+            case notRecorded = "not_recorded"
+        }
+        let name: String
+        /// 今の記録に書いてある値。書いてなければ、ファイルから計算した値。
+        let sha256: String
+        let status: Status
+        /// 最初につながらなくなった所。
+        let brokenAt: String?
+        /// つながらなくなる前までの、バンドルの行。
+        let bundleEntries: [Entry]
+        let startMarkTime: String?
     }
 
     /// The end of the chain: the number of lines (the start mark counts) and the hash of the last one.
@@ -519,14 +583,25 @@ enum ForensicChain {
         var entries: [Entry] = []
         /// The first bundle whose line does not follow from the one before it (or does not parse).
         var brokenAt: String? = nil
+        /// 記録は在るが読めなかった。行がないことや、途切れていることとは別。
+        var unreadable = false
+        /// 以前につながらなくなって、別の名前で残した記録(古い順)。
+        var kept: [KeptLog] = []
         var chainOK: Bool { brokenAt == nil }
         /// The lines of bundles: the start mark is not one.
-        var bundleEntries: [Entry] { entries.filter { $0.bundle != ForensicChain.startMarkBundle } }
+        var bundleEntries: [Entry] { entries.filter { !$0.isMark } }
         /// When the log began, if it starts with the start mark (older logs do not).
         var startMarkTime: String? { entries.first.flatMap { $0.bundle == ForensicChain.startMarkBundle ? $0.time : nil } }
         func anchored(_ bundle: String) -> Entry? {
-            guard bundle != ForensicChain.startMarkBundle else { return nil }
+            guard !bundle.hasPrefix("@") else { return nil }
             return entries.last { $0.bundle == bundle }
+        }
+        /// 残した記録の、つながっている部分にあるバンドルの行。残した後で変わった記録の行は使わない。
+        func anchoredInKeptLog(_ bundle: String) -> Entry? {
+            for log in kept.reversed() where log.status == .kept {
+                if let entry = log.bundleEntries.last(where: { $0.bundle == bundle }) { return entry }
+            }
+            return nil
         }
     }
 
@@ -540,7 +615,8 @@ enum ForensicChain {
 
     /// Flushes a file or directory to disk (best effort).
     static func flush(_ url: URL) {
-        let fd = open(url.path, O_RDONLY)
+        // フォルダーにも使う。待たずに開く。
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK)
         guard fd >= 0 else { return }
         _ = fcntl(fd, F_FULLFSYNC)
         close(fd)
@@ -555,9 +631,20 @@ enum ForensicChain {
 
     static func load(root: URL) -> Loaded {
         var loaded = Loaded()
-        guard let data = try? Data(contentsOf: root.appendingPathComponent(fileName)) else { return loaded }
+        let url = root.appendingPathComponent(fileName)
+        if let data = try? Data(contentsOf: url) { loaded = parse(data) } else {
+            var st = stat()
+            loaded.unreadable = lstat(url.path, &st) == 0 || (errno != ENOENT && errno != ENOTDIR)
+        }
+        loaded.kept = keptLogs(root: root, marks: loaded.entries)
+        return loaded
+    }
+
+    /// 文字として読めないバイトがある行は、つながらない行として扱う(読めないことを、行がないことと取り違えない)。
+    static func parse(_ data: Data) -> Loaded {
+        var loaded = Loaded()
         // The rest of a line a power cut stopped, after the last newline, is not a line of the chain.
-        guard let text = String(data: data.prefix(AppendLine.wholeLinesLength(data, isWhole: isWholeLine)), encoding: .utf8) else { return loaded }
+        let text = String(decoding: data.prefix(AppendLine.wholeLinesLength(data, isWhole: isWholeLine)), as: UTF8.self)
         var prev = genesis
         for line in text.split(separator: "\n") {
             let f = line.split(separator: " ").map(String.init)
@@ -569,6 +656,90 @@ enum ForensicChain {
             prev = f[4]
         }
         return loaded
+    }
+
+    // MARK: - 残した記録
+
+    /// フォルダーにある残した記録の名前(古い順)。ここで付けた形の名前の、普通のファイルだけを数える。
+    static func keptLogNames(root: URL) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.filter { name in
+            guard name.range(of: "^\(keptLogPrefix)[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\\.log$", options: .regularExpression) != nil else { return false }
+            var st = stat()
+            return lstat(root.appendingPathComponent(name).path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+        }.sorted()
+    }
+
+    private static func keptLogs(root: URL, marks: [Entry]) -> [KeptLog] {
+        var recorded: [String: String] = [:]
+        for m in marks where m.bundle.hasPrefix(keptLogMark) { recorded[String(m.bundle.dropFirst(keptLogMark.count))] = m.manifestSHA }
+        let present = keptLogNames(root: root)
+        return Set(present).union(recorded.keys).sorted().map { name in
+            guard present.contains(name), let data = try? Data(contentsOf: root.appendingPathComponent(name)) else {
+                return KeptLog(name: name, sha256: recorded[name] ?? "", status: .missing, brokenAt: nil, bundleEntries: [], startMarkTime: nil)
+            }
+            let sha = sha256Hex(data)
+            let read = parse(data)
+            let status: KeptLog.Status = recorded[name].map { $0 == sha ? .kept : .altered } ?? .notRecorded
+            return KeptLog(name: name, sha256: recorded[name] ?? sha, status: status, brokenAt: read.brokenAt,
+                           bundleEntries: read.bundleEntries, startMarkTime: read.startMarkTime)
+        }
+    }
+
+    /// つながらなくなった記録を別の名前で残し、新しい記録を始める。戻り値は残した記録の名前で、上限に達したとき、
+    /// 読めないとき、書けないときは nil(記録は元のまま)。排他は呼び出し元が持つ。
+    ///
+    /// 名前を変えてから新しい記録を置くまでの間に電源が切れても、残した記録はフォルダーにある。次に始める記録は、
+    /// フォルダーにある残した記録をすべて始まりに書くので、そこでつながる。
+    private static func startOver(root: URL, at time: String) -> String? {
+        let url = root.appendingPathComponent(fileName)
+        guard keptLogNames(root: root).count < maxKeptLogs, let data = try? Data(contentsOf: url) else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let name = "\(keptLogPrefix)\(f.string(from: Date()))-\(sha256Hex(data).prefix(8)).log"
+        guard renamex_np(url.path, root.appendingPathComponent(name).path, UInt32(RENAME_EXCL)) == 0 else { return nil }
+        let start = beginning(root: root, time: time)
+        // 書けなくても、残した記録は残っている。次の保存でもう一度始める。
+        try? AtomicFile.write(start.text, to: url, mode: 0o600)
+        return name
+    }
+
+    /// 新しい記録の始まり: 始まりの印と、フォルダーにある残した記録の名前と SHA-256。
+    private static func beginning(root: URL, time: String) -> (text: String, seq: Int, chain: String) {
+        var marks = [(startMarkBundle, startMarkManifestSHA)]
+        for name in keptLogNames(root: root) {
+            guard let data = try? Data(contentsOf: root.appendingPathComponent(name)) else { continue }
+            marks.append((keptLogMark + name, sha256Hex(data)))
+        }
+        var prev = genesis
+        var text = ""
+        for (bundle, sha) in marks {
+            let chain = chainHash(time: time, bundle: bundle, manifestSHA: sha, prev: prev)
+            text += "\(time) \(bundle) \(sha) \(prev) \(chain)\n"
+            prev = chain
+        }
+        return (text, marks.count, prev)
+    }
+
+    /// 記録がつながっているかを確かめ、つながっていなければ新しい記録を始める。起動したときに呼ぶ(次に証拠を保存するまで
+    /// 気づかないままにしない)。記録がない、つながっている、排他が取れないときは何もしない。
+    static func startOverIfBroken(root: URL, now: Date = Date(), logToSystem: Bool = true) {
+        let url = root.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path), !load(root: root).chainOK else { return }
+        let name = AtomicFile.withLock(url.path, waitingUpTo: lockWait) { held -> String? in
+            guard held, !load(root: root).chainOK else { return nil }
+            return startOver(root: root, at: ISO8601DateFormatter().string(from: now))
+        }
+        if let name, logToSystem { logStartOver(root: root, name: name) }
+    }
+
+    private static func logStartOver(root: URL, name: String) {
+        let chain = load(root: root)
+        guard let kept = chain.kept.first(where: { $0.name == name }), let head = head(chain: chain) else { return }
+        _ = OverlayExposure.runWithTimeout("/usr/bin/logger", ["-t", "roamswitch-evidence",
+            "broken_log=\(name) sha256=\(kept.sha256) seq=\(head.seq) chain=\(head.chain)"], timeout: 3)
     }
 
     // MARK: - Head and witness
@@ -584,14 +755,19 @@ enum ForensicChain {
     /// that line), against the log as it is now:
     /// `consistent` (line `SEQ` has that hash, so the log still holds the history up to there), `truncated` (the log
     /// has fewer than `SEQ` lines), `diverged` (line `SEQ` has another hash: the history up to there was rewritten),
-    /// `invalid` (not that form) or `chain_broken` (the log does not check out; the witness is not compared).
+    /// `in_broken_log` (that line is in the readable part of a log that was found broken earlier and kept under another
+    /// name: the head is from before the new log), `invalid` (not that form) or `chain_broken` (the log does not check
+    /// out; the witness is not compared).
     static func checkWitness(_ witness: String, chain: Loaded) -> String {
         let parts = witness.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 2, let seq = Int(parts[0]), seq >= 1,
               parts[1].count == 64, parts[1].allSatisfy({ $0.isHexDigit }) else { return "invalid" }
+        guard !chain.unreadable else { return "chain_unreadable" }
         guard chain.chainOK else { return "chain_broken" }
-        guard chain.entries.count >= seq else { return "truncated" }
-        return chain.entries[seq - 1].chain == parts[1].lowercased() ? "consistent" : "diverged"
+        let hash = parts[1].lowercased()
+        if chain.entries.count >= seq, chain.entries[seq - 1].chain == hash { return "consistent" }
+        if chain.kept.contains(where: { $0.status == .kept && $0.bundleEntries.contains { $0.chain == hash } }) { return "in_broken_log" }
+        return chain.entries.count >= seq ? "diverged" : "truncated"
     }
 
     // MARK: - Writing
@@ -608,42 +784,64 @@ enum ForensicChain {
     @discardableResult
     static func record(root: URL, bundleName: String, capturedAt: String, manifestData: Data,
                        startMark: Bool = true, logToSystem: Bool = true) -> Bool {
+        // 続きの行は、最後の行のハッシュから作る。2 つの証拠を同時に取ると、どちらも同じ行に続けてしまい、そこから先が
+        // 改ざんと見分けられなくなる。読んでから足し終えるまでを排他で通す。排他が取れないときは、書かない(証拠の一式そのものは
+        // 保存済み)。
+        var startedOver: String?
+        let line = AtomicFile.withLock(root.appendingPathComponent(fileName).path, waitingUpTo: lockWait) { held -> String? in
+            guard held else { return nil }
+            // つながっていない記録には足さない(どこで切れたかを隠す)。別の名前で残し、新しい記録に足す。
+            if !load(root: root).chainOK {
+                guard let name = startOver(root: root, at: capturedAt) else { return nil }
+                startedOver = name
+            }
+            return appendLine(root: root, bundleName: bundleName, capturedAt: capturedAt, manifestData: manifestData, startMark: startMark)
+        }
+        if let startedOver, logToSystem { logStartOver(root: root, name: startedOver) }
+        guard let line else { return false }
+        if logToSystem {
+            _ = OverlayExposure.runWithTimeout("/usr/bin/logger", ["-t", "roamswitch-evidence", line], timeout: 3)
+        }
+        return true
+    }
+
+    /// 証拠を集める処理は検知とは別のスレッドで動くので、長めに待つ。
+    private static let lockWait: TimeInterval = 10
+
+    /// 1 行(新しい記録なら始まりの印も)を足す。戻り値は system log に書く文で、書けなければ nil。排他は呼び出し元が持つ。
+    private static func appendLine(root: URL, bundleName: String, capturedAt: String, manifestData: Data, startMark: Bool) -> String? {
         // A line whose write a power cut stopped was never anchored: the new line follows the last whole one.
         AppendLine.cutTornTail(of: root.appendingPathComponent(fileName), isWhole: isWholeLine)
         let loaded = load(root: root)
-        // A broken chain is not extended silently: the new line would hide where it broke.
-        guard loaded.chainOK else { return false }
+        // A broken chain is not extended: the new line would hide where it broke (`record` starts a new log first).
+        guard loaded.chainOK else { return nil }
         let url = root.appendingPathComponent(fileName)
         // A log that has content but could not be read is not a new log: it is not started over.
         if loaded.entries.isEmpty,
-           let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber, size.intValue > 0 { return false }
+           let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber, size.intValue > 0 { return nil }
         var prev = loaded.entries.last?.chain ?? genesis
         var seq = loaded.entries.count
         var text = ""
         if loaded.entries.isEmpty && startMark {
-            let mark = chainHash(time: capturedAt, bundle: startMarkBundle, manifestSHA: startMarkManifestSHA, prev: prev)
-            text += "\(capturedAt) \(startMarkBundle) \(startMarkManifestSHA) \(prev) \(mark)\n"
-            prev = mark
-            seq += 1
+            let start = beginning(root: root, time: capturedAt)
+            text += start.text
+            prev = start.chain
+            seq += start.seq
         }
         let manifestSHA = sha256Hex(manifestData)
         let chain = chainHash(time: capturedAt, bundle: bundleName, manifestSHA: manifestSHA, prev: prev)
         text += "\(capturedAt) \(bundleName) \(manifestSHA) \(prev) \(chain)\n"
         seq += 1
         if !FileManager.default.fileExists(atPath: url.path) {
-            guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return false }
+            guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return nil }
         }
-        guard let handle = try? FileHandle(forUpdating: url) else { return false }
+        guard let handle = RegularFile.openForUpdating(atPath: url.path) else { return nil }
         defer { try? handle.close() }
         do {
             try AppendLine.append(Data(text.utf8), to: handle)
             try handle.synchronize()
-        } catch { return false }
-        if logToSystem {
-            _ = OverlayExposure.runWithTimeout("/usr/bin/logger", ["-t", "roamswitch-evidence",
-                systemLogMessage(bundle: bundleName, manifestSHA: manifestSHA, seq: seq, chain: chain)], timeout: 3)
-        }
-        return true
+        } catch { return nil }
+        return systemLogMessage(bundle: bundleName, manifestSHA: manifestSHA, seq: seq, chain: chain)
     }
 
     // MARK: - Reading
@@ -671,15 +869,48 @@ enum ForensicChain {
         return "anchor_removed"
     }
 
+    /// 記録に始まりの印があり、バンドルがそれより前に保存されたと分かるとき true(時刻が読めなければ false)。
+    private static func isBeforeStart(bundle: String, manifestCapturedAt: String?, chain: Loaded) -> Bool {
+        guard let start = chain.startMarkTime.flatMap(date(fromISO:)),
+              let captured = manifestCapturedAt.flatMap(date(fromISO:)) ?? date(fromBundleName: bundle) else { return false }
+        return captured < start
+    }
+
+    /// 今の記録に行がないバンドルの状態。残した記録がその時期を受け持っていたなら `chain_broken`(つながらなくなった後に
+    /// 保存したか、残した記録がもう確かめられない)。`at` は、その記録がつながらなくなった所。
+    /// 今の記録が途中で切れているときも、行が無いのか切れた所より後にあるのかを区別できないので `chain_broken`。
+    /// 記録の始まりより前と分かるバンドルだけは別に扱う。
+    static func statusWithoutLine(bundle: String, manifestCapturedAt: String?, chain: Loaded) -> (status: String, at: String?) {
+        if chain.unreadable { return ("unchecked", nil) }
+        if !chain.chainOK, !isBeforeStart(bundle: bundle, manifestCapturedAt: manifestCapturedAt, chain: chain) {
+            return ("chain_broken", chain.brokenAt)
+        }
+        let now = unanchoredStatus(bundle: bundle, manifestCapturedAt: manifestCapturedAt, chain: chain)
+        guard now == "not_anchored" else { return (now, nil) }
+        for log in chain.kept.reversed() {
+            var old = Loaded()
+            if let time = log.startMarkTime { old.entries = [Entry(time: time, bundle: startMarkBundle, manifestSHA: "", prev: "", chain: "")] }
+            if log.status == .altered || log.status == .missing
+                || unanchoredStatus(bundle: bundle, manifestCapturedAt: manifestCapturedAt, chain: old) == "anchor_removed" {
+                return ("chain_broken", log.brokenAt)
+            }
+        }
+        return (now, nil)
+    }
+
     /// One bundle against the chain and its own artifact hashes.
     static func integrity(bundleDir: URL, manifestData: Data, manifest: ForensicManifest, chain: Loaded) -> String {
-        guard let entry = chain.anchored(bundleDir.lastPathComponent) else {
-            return unanchoredStatus(bundle: bundleDir.lastPathComponent, manifestCapturedAt: manifest.capturedAt, chain: chain)
+        let bundle = bundleDir.lastPathComponent
+        guard let entry = chain.anchored(bundle) ?? chain.anchoredInKeptLog(bundle) else {
+            return statusWithoutLine(bundle: bundle, manifestCapturedAt: manifest.capturedAt, chain: chain).status
         }
         if entry.manifestSHA != sha256Hex(manifestData) { return "manifest_altered" }
         for a in manifest.artifacts where a.status == "captured" {
             guard let rel = a.relativePath, let expected = a.sha256 else { continue }
-            guard let data = try? Data(contentsOf: bundleDir.appendingPathComponent(rel)) else { return "artifact_missing:\(a.name)" }
+            guard let data = try? Data(contentsOf: bundleDir.appendingPathComponent(rel)) else {
+                let there = FileManager.default.fileExists(atPath: bundleDir.appendingPathComponent(rel).path)
+                return (there ? "artifact_unreadable:" : "artifact_missing:") + a.name
+            }
             if sha256Hex(data) != expected { return "artifact_altered:\(a.name)" }
         }
         return "verified"
@@ -687,7 +918,9 @@ enum ForensicChain {
 
     /// Bundles the chain names that are no longer in the folder (deleted after the fact).
     static func missingBundles(root: URL, chain: Loaded) -> [String] {
-        chain.bundleEntries.map(\.bundle).filter { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
+        var seen = Set<String>()
+        let named = chain.kept.filter { $0.status == .kept }.flatMap(\.bundleEntries) + chain.bundleEntries
+        return named.map(\.bundle).filter { seen.insert($0).inserted }.filter { !FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
     }
 
     /// Whether each bundle a timeline record points at (`evidenceRefs`) still matches the chain as it is now, one result
@@ -698,8 +931,6 @@ enum ForensicChain {
     /// `not_anchored` (no line for the bundle, from before the log or in a log with no start mark) and `unchecked` (the log
     /// cannot be read). Read-only; nothing is stored.
     static func check(refs: [ContainmentEvidenceRef], root: URL, chain: Loaded) -> [MCPEvidenceCheckPayload] {
-        let log = root.appendingPathComponent(fileName).path
-        let unreadable = FileManager.default.fileExists(atPath: log) && !FileManager.default.isReadableFile(atPath: log)
         var seen: [String] = []
         var out: [MCPEvidenceCheckPayload] = []
         for r in refs where !seen.contains(r.bundle) {
@@ -707,11 +938,12 @@ enum ForensicChain {
             let refManifest = refs.first { $0.bundle == r.bundle && $0.artifact == "manifest.json" }?.sha256
             let manifestFile = root.appendingPathComponent(r.bundle).appendingPathComponent("manifest.json")
             let status: String
-            if unreadable {
+            var brokenAt = chain.brokenAt
+            if chain.unreadable {
                 status = "unchecked"
             } else if !chain.chainOK {
                 status = "chain_broken"
-            } else if let entry = chain.anchored(r.bundle) {
+            } else if let entry = chain.anchored(r.bundle) ?? chain.anchoredInKeptLog(r.bundle) {
                 if let held = refManifest, held != entry.manifestSHA {
                     status = "ref_changed"
                 } else if let data = try? Data(contentsOf: manifestFile) {
@@ -723,11 +955,11 @@ enum ForensicChain {
                 }
             } else {
                 let capturedAt = (try? Data(contentsOf: manifestFile)).flatMap { try? JSONDecoder().decode(ForensicManifest.self, from: $0) }?.capturedAt
-                status = unanchoredStatus(bundle: r.bundle, manifestCapturedAt: capturedAt, chain: chain)
+                (status, brokenAt) = statusWithoutLine(bundle: r.bundle, manifestCapturedAt: capturedAt, chain: chain)
             }
             out.append(MCPEvidenceCheckPayload(
                 bundle: r.bundle, status: status, stale: status != "matches" && status != "unchecked",
-                chainBrokenAt: status == "chain_broken" ? chain.brokenAt : nil
+                chainBrokenAt: status == "chain_broken" ? brokenAt : nil
             ))
         }
         return out

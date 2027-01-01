@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -229,7 +229,7 @@ public struct MCPPackageCveLanguageFindingPayload: Codable, Equatable {
     public var tier: String = "info"
 }
 
-public struct MCPPackageCveScanLanguagesResultPayload: Codable, Equatable {
+public struct MCPPackageCveScanLanguagesResultPayload: Codable, Equatable, MCPUnreadableScanPayload {
     public let scannedFolderCount: Int
     public let findings: [MCPPackageCveLanguageFindingPayload]
     public let acceptance: MCPVulnerabilityAcceptancePayload
@@ -238,6 +238,11 @@ public struct MCPPackageCveScanLanguagesResultPayload: Codable, Equatable {
     /// Ecosystems that have dependencies but no CVE map on this Mac. Those dependencies were not checked, so an
     /// empty `findings` says nothing about them.
     public let ecosystemsWithoutMap: [String]
+    /// あるのに読めなかったフォルダーとファイルの数(なければ省く)。その中は調べていないので、`findings` が空でも「問題なし」ではない。
+    public var unreadableCount: Int? = nil
+    public var unreadableNote: String? = nil
+    /// そのうち、許可ではなく中身の形(大きすぎる・入れ子が深すぎる・壊れている)のせいで読めなかったファイル。
+    public var unreadableFiles: [String]? = nil
 }
 
 public struct MCPPackageLifecycleScriptFindingPayload: Codable, Equatable {
@@ -267,7 +272,7 @@ public struct MCPPackageInstallDriftPayload: Codable, Equatable {
     public let dangerPatternLabel: String?
 }
 
-public struct MCPPackageLifecycleScriptScanResultPayload: Codable, Equatable {
+public struct MCPPackageLifecycleScriptScanResultPayload: Codable, Equatable, MCPUnreadableScanPayload {
     public let scannedFolderCount: Int
     public let findings: [MCPPackageLifecycleScriptFindingPayload]
     /// When the state the `drift` list compares with was accepted (ISO 8601); nil if no state was ever accepted,
@@ -277,6 +282,17 @@ public struct MCPPackageLifecycleScriptScanResultPayload: Codable, Equatable {
     /// `node_modules` folders found now that the accepted state does not cover. `drift` skips them, so an empty
     /// `drift` says nothing about them. Empty when no state was ever accepted.
     public let uncoveredFolders: [String]
+    /// Number of scripts that run at install time (the entries of `findings` not in `usuallyNotRun`, and `implicitBuilds`).
+    public var installTimeCount: Int? = nil
+    /// The entries of `findings` npm does not run: `prepare` of packages installed from a registry.
+    public var usuallyNotRun: [MCPPackageLifecycleScriptFindingPayload]? = nil
+    /// Packages with a `binding.gyp` and no `install` / `preinstall` script: npm runs `node-gyp rebuild` for them.
+    public var implicitBuilds: [MCPPackageLifecycleScriptFindingPayload]? = nil
+    /// あるのに読めなかったフォルダーとファイルの数(なければ省く)。その中は調べていないので、`findings` が空でも「問題なし」ではない。
+    public var unreadableCount: Int? = nil
+    public var unreadableNote: String? = nil
+    /// そのうち、許可ではなく中身の形(大きすぎる・入れ子が深すぎる・壊れている)のせいで読めなかったファイル。
+    public var unreadableFiles: [String]? = nil
 }
 
 public struct MCPTyposquatFindingPayload: Codable, Equatable {
@@ -289,9 +305,14 @@ public struct MCPTyposquatFindingPayload: Codable, Equatable {
 
 /// Result payload for `run_typosquat_scan` — a reference-only heuristic
 /// match, never a verdict. See `TyposquatGuard`'s doc comment.
-public struct MCPTyposquatScanResultPayload: Codable, Equatable {
+public struct MCPTyposquatScanResultPayload: Codable, Equatable, MCPUnreadableScanPayload {
     public let scannedFolderCount: Int
     public let findings: [MCPTyposquatFindingPayload]
+    /// あるのに読めなかったフォルダーとファイルの数(なければ省く)。その中は調べていないので、`findings` が空でも「問題なし」ではない。
+    public var unreadableCount: Int? = nil
+    public var unreadableNote: String? = nil
+    /// そのうち、許可ではなく中身の形(大きすぎる・入れ子が深すぎる・壊れている)のせいで読めなかったファイル。
+    public var unreadableFiles: [String]? = nil
 }
 
 public struct MCPDependencySourceFindingPayload: Codable, Equatable {
@@ -316,10 +337,15 @@ public struct MCPDependencySourceFindingPayload: Codable, Equatable {
 
 /// Result payload for `run_dependency_source_scan` — settings that allow dependency confusion, found by reading
 /// files. It never asks a registry whether a name could be claimed. See `DependencySourceScan`.
-public struct MCPDependencySourceScanResultPayload: Codable, Equatable {
+public struct MCPDependencySourceScanResultPayload: Codable, Equatable, MCPUnreadableScanPayload {
     public let scannedFolderCount: Int
     public let findings: [MCPDependencySourceFindingPayload]
     public let note: String
+    /// あるのに読めなかったフォルダーとファイルの数(なければ省く)。その中は調べていないので、`findings` が空でも「問題なし」ではない。
+    public var unreadableCount: Int? = nil
+    public var unreadableNote: String? = nil
+    /// そのうち、許可ではなく中身の形(大きすぎる・入れ子が深すぎる・壊れている)のせいで読めなかったファイル。
+    public var unreadableFiles: [String]? = nil
 }
 
 /// Result payload for `run_npm_audit_signatures` — unlike every other
@@ -368,10 +394,15 @@ public struct MCPFrontendScanPayload: Codable, Equatable {
     public let findings: [MCPFrontendFindingPayload]
 }
 
-public struct MCPAuditSecretsResultPayload: Codable, Equatable {
+public struct MCPAuditSecretsResultPayload: Codable, Equatable, MCPUnreadableScanPayload {
     public let findings: [MCPSecretFindingPayload]
     /// Present only when the caller asked for the build output as well.
     public var buildOutput: MCPFrontendScanPayload? = nil
+    /// あるのに読めなかったフォルダーとファイルの数(なければ省く)。その中は調べていないので、`findings` が空でも「問題なし」ではない。
+    public var unreadableCount: Int? = nil
+    public var unreadableNote: String? = nil
+    /// そのうち、許可ではなく中身の形(大きすぎる・入れ子が深すぎる・壊れている)のせいで読めなかったファイル。
+    public var unreadableFiles: [String]? = nil
 }
 
 public struct MCPSecurityLogEventPayload: Codable, Equatable {
@@ -439,12 +470,16 @@ public struct MCPQuarantinedFilePayload: Codable, Equatable {
     public let threatName: String
     public let quarantinedAt: String
     public let fileSize: Int64
+    /// recorded: the vault's record has the original place. journal: the vault's record has lost this file; `originalPath` comes from
+    /// the action journal. unknown: neither has it, and `originalPath` is empty.
+    public var origin: String = "recorded"
 }
 
 public struct MCPQuarantineStatusPayload: Codable, Equatable {
     public let quarantineDirectory: String
     public let files: [MCPQuarantinedFilePayload]
-    /// true: the vault's record could not be read (damaged, no permission), so an empty `files` does NOT mean that
+    /// true: the vault's record could not be read (damaged, no permission); `files` then lists what is in the folder now
+    /// (each with its `origin`), and an empty `files` does NOT mean that
     /// nothing is quarantined. `unreadableReason` (corrupt | permission_denied | read_failed) and `unreadableMessage`
     /// (in the app's language) are present only then.
     public var unreadable: Bool = false
@@ -467,6 +502,41 @@ extension MCPUnreadableRecordPayload {
     mutating func markUnreadable(_ record: StoredRecord?) {
         markUnreadable(record.map { [$0] } ?? [])
     }
+}
+
+/// フォルダーを走査する検査の答え。読めなかったものを添える(`SafeScanFS.detailingUnreadable`)。
+protocol MCPUnreadableScanPayload {
+    var unreadableCount: Int? { get set }
+    var unreadableNote: String? { get set }
+    var unreadableFiles: [String]? { get set }
+}
+
+extension MCPUnreadableScanPayload {
+    mutating func markUnreadable(_ items: SafeScanFS.Unread) {
+        guard !items.isEmpty else { return }
+        unreadableCount = items.count
+        unreadableNote = mcpUnreadableScanNote(items)
+        unreadableFiles = mcpUnreadableFiles(items)
+    }
+}
+
+let mcpUnreadableFilesShown = 20
+
+/// 中身の形のせいで読めなかったファイルの場所(多ければ先頭だけ。件数は文に書く)。
+func mcpUnreadableFiles(_ items: SafeScanFS.Unread) -> [String]? {
+    items.shape.isEmpty ? nil : items.shape.sorted().prefix(mcpUnreadableFilesShown).map { MCPUntrustedText.sanitize($0) }
+}
+
+func mcpUnreadableScanNote(_ items: SafeScanFS.Unread) -> String {
+    var lines: [String] = []
+    if !items.access.isEmpty {
+        lines.append("\(items.access.count) folder(s) or file(s) exist but could not be read and were NOT examined, so an empty `findings` does not mean there is no problem in them. Tell the person, and check the access rights (Files and Folders / Full Disk Access in System Settings, or the owner and mode).")
+    }
+    if !items.shape.isEmpty {
+        let shown = items.shape.count > mcpUnreadableFilesShown ? " (the first \(mcpUnreadableFilesShown) are listed)" : ""
+        lines.append("\(items.shape.count) file(s) could be opened but were NOT examined because they are too large, nested too deeply, or not valid JSON; see `unreadableFiles`\(shown). Access rights are not the cause. Tell the person which files: recreate them with the package manager and scan again, and do not use a file nobody can account for.")
+    }
+    return lines.joined(separator: " ")
 }
 
 public struct MCPCanaryIncidentPayload: Codable, Equatable {
@@ -640,8 +710,29 @@ public struct MCPForensicEvidenceBundlesPayload: Codable, Equatable {
     /// as the Linux edition's `chainHead`.
     public var chainHead: MCPChainHeadPayload? = nil
     /// Only when `witness` was passed: `consistent`, `truncated` (the chain has fewer lines than the witness says),
-    /// `diverged` (that line has another hash), `invalid` (not `SEQ:HASH`) or `chain_broken`.
+    /// `diverged` (that line has another hash), `in_broken_log` (the head is from a log in `earlierBrokenLogs`),
+    /// `invalid` (not `SEQ:HASH`) or `chain_broken`.
     public var chainWitness: String? = nil
+    /// Logs that were found broken and kept under another name; a new log was started after each. Left out when there
+    /// is none. `chainOk` is about the log in use now, so read this too.
+    public var earlierBrokenLogs: [MCPBrokenEvidenceLogPayload]? = nil
+    /// true: `chain.log` は在るが読めなかった。`chainOk` は false になるが、書き換えられたという意味ではない。
+    public var chainUnreadable: Bool? = nil
+    /// true: 証拠のフォルダーは在るが一覧を取れなかった。`bundles` が空でも、証拠がないという意味ではない。
+    public var folderUnreadable: Bool? = nil
+    /// manifest.json を読めず、`bundles` に出せなかったバンドルの名前(調べた範囲の中だけ)。
+    public var unreadableBundles: [String]? = nil
+}
+
+/// One evidence log that stopped following on, kept beside the bundles.
+public struct MCPBrokenEvidenceLogPayload: Codable, Equatable {
+    public let file: String
+    public let sha256: String
+    /// `kept` (as it was when the new log began), `altered` (changed since), `missing` (gone) or `not_recorded` (the log
+    /// in use does not name it).
+    public let status: String
+    /// The first line that does not follow.
+    public let brokenAt: String?
 }
 
 /// The end of the evidence chain (`chain.log`): the number of lines and the hash of the last one.
@@ -693,6 +784,10 @@ public struct MCPDecoyPlacementPayload: Codable, Equatable {
         specialSkipped = record.specialSkipped
         writeFailed = record.writeFailed
         at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: record.at))
+    }
+
+    var record: DecoyPlacementRecord {
+        DecoyPlacementRecord(placed: placed, expected: expected, realFilesKept: realFilesKept, specialSkipped: specialSkipped, writeFailed: writeFailed, at: 0)
     }
 }
 
@@ -765,6 +860,8 @@ public struct MCPPortAnomalyIncidentsPayload: Codable, Equatable, MCPUnreadableR
     public let currentPortStateNote: String
     public let autoIsolatedPorts: [Int]
     public let incidents: [MCPPortAnomalyIncidentPayload]
+    /// root が持つ設定ファイルを読めなかったときだけ。`baselineCaptured` は、保存した値ではない。
+    public var settingsNote: String? = nil
     /// true: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
     /// `unreadableMessage` (in the app's language) is present only then.
     public var unreadable: Bool = false
@@ -877,6 +974,8 @@ public struct MCPRuntimeThreatStatusPayload: Codable, Equatable {
     public let isIsolated: Bool
     public let lastContainmentDate: String?
     public let lastIncident: MCPRuntimeThreatIncidentPayload?
+    /// true: 直近の検知の記録は在るが読めなかった。`lastIncident` が無いのは、検知がなかったという意味ではない。
+    public var lastIncidentUnreadable: Bool? = nil
 }
 
 public struct MCPGuardEntryPayload: Codable, Equatable {
@@ -895,6 +994,8 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     /// `helper_status_unknown` (it needs the helper and the app has not reported lately, so it may not be running) or
     /// `secure_dns_unreachable` (the DNS threat guard: this network does not reach the provider's servers, so the network's own DNS
     /// is in use and nothing is blocked at the name lookup; the guard says `off` until another network, or a reachable one) or
+    /// `secure_dns_vpn` (the DNS threat guard: a WireGuard VPN whose config sets `DNS` is up, so the VPN's DNS is in use and whether
+    /// malicious names are blocked depends on it; the guard says `off` until the VPN is disconnected, then sets its servers again) or
     /// `input_lost_recently` (`partial` only because input was lost within the last 24 hours; `liveStateDetail` says when the last loss was
     /// and how much was lost in all; the guard reads `on` again after 24 hours without a new loss).
     /// Absent when `liveState` is just the toggle and the readers.
@@ -922,7 +1023,7 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     public var userExclusions: [MCPNoticeExclusionPayload]? = nil
     /// For a guard that can use the Endpoint Security extension: `es` when the extension delivers what it watches (the program that
     /// did it is known at the moment it happened), `fallback` when the guard's own older way runs instead (a file-system notification, a timer,
-    /// `lsof`). `esRouteReason` is the extension's reason code (`es_not_approved`, `es_fda`, ...) when it is the fallback because of it. Absent from older builds.
+    /// `lsof`). `esRouteReason` is the extension's reason code (`es_not_approved`, `es_fda`, ...) when it is the fallback because of it, or `nothing_to_watch` (on, but there is no file to watch yet). Absent from older builds.
     public var esRoute: String? = nil
     public var esRouteReason: String? = nil
     /// For a guard that can take its input from the Endpoint Security extension: where it takes it from now. `endpoint_security`
@@ -930,6 +1031,8 @@ public struct MCPGuardEntryPayload: Codable, Equatable {
     /// the reason is one of `liveStateReason`'s `es_*` codes), `unsupported_os:<version>` (this macOS lacks the events, first
     /// provided in that version, so the older input is used). Absent for other guards, and when the app has not reported lately.
     public var input: String? = nil
+    /// `credentialHoneytokenGuard` only: how many decoy files are in place, and why the others are not. Absent until the app has placed once.
+    public var decoyPlacement: MCPDecoyPlacementPayload? = nil
 }
 
 /// One entry of a "stopped notices" list (periodic-traffic notices, browser-credential notices), as `get_guard_status` reports it.
@@ -963,7 +1066,7 @@ public struct MCPNoticeExclusionPayload: Codable, Equatable {
                      listable: (BeaconUserExclusion) -> Bool) -> (entries: [MCPNoticeExclusionPayload], unreadable: Bool) {
         if case .untrusted = protected { return ([], true) }
         guard let data = ProtectedSettingsFile.effectiveValue(key, read: protected, legacy: defaults) as? Data else { return ([], false) }
-        guard (try? JSONSerialization.jsonObject(with: data)) is [Any] else { return ([], true) }
+        guard (try? OutsideJSON.object(with: data)) is [Any] else { return ([], true) }
         let iso = ISO8601DateFormatter()
         let entries = BeaconExclusionStore.decode(data).filter(listable).map { e -> MCPNoticeExclusionPayload in
             let name = String(MCPUntrustedText.stripped(e.note).prefix(nameLimit))
@@ -1001,16 +1104,104 @@ public struct MCPReaderHealthPayload: Codable, Equatable {
     /// True when the last scan left part of what it should watch out because a limit was reached (more working copies
     /// than it keeps, a walk that stopped at its folder limit). nil where the guard has no such limit.
     public var scopeLimited: Bool? = nil
+    /// Folders that arrived whole and were too large to be examined to the end (`skippedSamples` names them, reason `not_finished`).
+    /// Scanning the folder by hand clears it.
+    public var foldersNotFinished: Int? = nil
     /// Why the last read of a log query delivered only part of the window (`timeout`, `output_cap`, `exit_error`), and when
     /// (`readLimitedAt`); nil when it was whole. The scheduled log audit, and `es_extension_old` for the pre-exec block's
     /// notice log (an extension of an earlier build runs: denials trimmed away while the app was not running cannot be ruled out).
     public var readLimited: String? = nil
     public var readLimitedAt: String? = nil
     /// Examples of what the last scan could not examine, with the reason for each (`permission_denied`, `not_permitted`,
-    /// `type_unreadable`, `too_large`, `not_found`, `other`); at most 5, replaced by every scan. The path is on this Mac.
+    /// `type_unreadable`, `too_large`, `not_found`, `name_taken`, `not_finished`, `other`); at most 5, replaced by every scan. The path is on this Mac.
     public var skippedSamples: [GuardSkippedItem]? = nil
     /// When a line or an event was last dropped (ISO 8601). nil where nothing was ever dropped.
     public var lastDropAt: String? = nil
+    /// How many of `gaps` were times RoamSwitch itself (the app or its helper) was not running, and when the last one began
+    /// (ISO 8601). nil when there was none.
+    public var gapsWhileNotRunning: Int? = nil
+    public var lastNotRunningAt: String? = nil
+}
+
+/// アプリが「Tailscale が使えるようになるのを待っている」と残す記録。別のプロセスの MCP が読む。
+enum TailscaleWaitRecord {
+    static let key = "RoamSwitch.TailscaleWaitingSince"
+    /// これより古い記録は、アプリが動いていないかもしれないので使わない。
+    static let freshSecs: TimeInterval = 150
+
+    static func write(_ waiting: Bool, defaults: UserDefaults, now: Date = Date()) {
+        if waiting { defaults.set(now.timeIntervalSince1970, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+
+    /// 待っていると最後に記録してからの秒数。分からなければ nil。
+    static func secondsAgo(defaults: UserDefaults, now: Date = Date()) -> Int? {
+        guard defaults.object(forKey: key) != nil else { return nil }
+        let age = now.timeIntervalSince1970 - defaults.double(forKey: key)
+        return age >= 0 && age <= freshSecs ? Int(age) : nil
+    }
+}
+
+/// アプリがいま当てている保護レベルと、その時刻。MCP サーバーは別のプロセスで、接続の種類や偽ルーターの疑いを見て
+/// 下げたレベルを自分では計算できないので、アプリの記録を読む。
+enum ActiveLevelRecord {
+    static let key = "RoamSwitch.ActiveLevelInForce"
+    /// アプリは 1 分ごとに書き直す。これより古い記録は、アプリが動いていないかもしれないので使わない。
+    static let freshSecs: TimeInterval = 150
+
+    /// `raisedByIsolation`: 人ではなく、自動の隔離が上げたレベル。
+    static func write(_ level: SecurityLevel, raisedByIsolation: Bool = false, defaults: UserDefaults, now: Date = Date()) {
+        defaults.set(["level": level.rawValue, "at": now.timeIntervalSince1970, "isolation": raisedByIsolation] as [String: Any], forKey: key)
+    }
+
+    static func read(defaults: UserDefaults, now: Date = Date()) -> (level: SecurityLevel, secondsAgo: Int, raisedByIsolation: Bool)? {
+        guard let record = defaults.dictionary(forKey: key),
+              let level = (record["level"] as? String).flatMap(SecurityLevel.init(rawValue:)),
+              let at = record["at"] as? Double else { return nil }
+        let age = now.timeIntervalSince1970 - at
+        return age >= 0 && age <= freshSecs ? (level, Int(age), record["isolation"] as? Bool ?? false) : nil
+    }
+}
+
+/// ヘルパーが使えなかった設定の一覧。root のファイルなので MCP サーバーは読めず、アプリが 1 分ごとに残したものを読む。
+/// 名前、理由、いまの扱いだけで、中身とパスは入れない。
+enum UnusableSettingsRecord {
+    static let key = "RoamSwitch.UnusableSettings"
+
+    static func write(_ list: [(name: String, reason: String, fallback: String)], defaults: UserDefaults, now: Date = Date()) {
+        guard !list.isEmpty else {
+            if defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+            return
+        }
+        defaults.set(["at": now.timeIntervalSince1970, "items": list.map { ["name": $0.name, "reason": $0.reason, "fallback": $0.fallback] }] as [String: Any], forKey: key)
+    }
+
+    static func read(defaults: UserDefaults, now: Date = Date()) -> (items: [MCPUnusableSettingPayload], secondsAgo: Int)? {
+        guard let record = defaults.dictionary(forKey: key), let at = record["at"] as? Double,
+              let items = record["items"] as? [[String: String]] else { return nil }
+        func word(_ s: String?) -> String? {
+            s.flatMap { !$0.isEmpty && $0.count <= 40 && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") } ? $0 : nil }
+        }
+        let shown = items.prefix(32).compactMap { item in
+            word(item["name"]).flatMap { n in word(item["reason"]).flatMap { r in word(item["fallback"]).map { MCPUnusableSettingPayload(name: n, reason: r, fallback: $0) } } }
+        }
+        let age = now.timeIntervalSince1970 - at
+        return shown.isEmpty || !age.isFinite || age < 0 || age > 1e9 ? nil : (shown, Int(age))
+    }
+}
+
+public struct MCPUnusableSettingPayload: Codable, Equatable {
+    public let name: String
+    public let reason: String
+    public let fallback: String
+}
+
+/// MCP の答えに出す保護レベル。`secondsAgo` が nil なら、アプリの記録がなく、設定から計算した値。
+struct ReportedLevel: Equatable {
+    let level: SecurityLevel
+    let secondsAgo: Int?
+    /// 自動の隔離が上げたレベル。
+    var raisedByIsolation = false
+    var source: String { secondsAgo == nil ? "calculated" : "app" }
 }
 
 /// Every field added after the original five is optional so older
@@ -1041,6 +1232,18 @@ public struct MCPGuardStatusPayload: Codable, Equatable {
     /// What the `agent-check` PreToolUse hook judged on this account (`AgentCheckLog`'s counter): absent when this server
     /// did not read it.
     public var agentCheck: MCPAgentCheckPayload? = nil
+    /// true: the app reported in the last few minutes that it is waiting for Tailscale to become usable and will then
+    /// connect the VPN by itself. Absent when nothing was reported (which does not say that it is connected).
+    public var tailscaleWaitingToConnect: Bool? = nil
+    /// "app": the level the app is applying, as it last reported (`activeSecurityLevelSecondsAgo`). "calculated": the app
+    /// has not reported lately, so the level was worked out from the settings and may differ from the one in force.
+    public var activeSecurityLevelSource: String? = nil
+    public var activeSecurityLevelSecondsAgo: Int? = nil
+    /// "isolation": 自動の隔離が上げた。人が選んだものではない。ほかのときは出さない。
+    public var activeSecurityLevelReason: String? = nil
+    /// ヘルパーが読めなかった設定(`UnusableSettingsRecord`)。なければ出さない。
+    public var unusableSettings: [MCPUnusableSettingPayload]? = nil
+    public var unusableSettingsSecondsAgo: Int? = nil
 }
 
 /// The hook's counter for `get_guard_status`. `lastDecisionAt` nil with no `days` means no call has been judged on this
@@ -1061,10 +1264,12 @@ public struct MCPAgentCheckPayload: Codable, Equatable {
 
     static let fixedNote = "Calls the agent-check PreToolUse hook judged on this account, per UTC day, the last 30 days. lastDecisionAt null and no days: no call has been judged here (the hook is not installed, not turned on in the agent's settings, or the counter was removed). Allowed calls are counted here but not written to agent_check_log.jsonl, which holds the ask and deny answers."
 
-    static func make(lastDecisionAt: String?, days: [(day: String, allow: Int, ask: Int, deny: Int)]) -> MCPAgentCheckPayload {
+    static let unreadableNote = "The counter file exists but could not be read, so no days are listed. This does NOT mean that no call was judged. " + fixedNote
+
+    static func make(lastDecisionAt: String?, days: [(day: String, allow: Int, ask: Int, deny: Int)], unreadable: Bool = false) -> MCPAgentCheckPayload {
         MCPAgentCheckPayload(lastDecisionAt: lastDecisionAt,
                              days: days.sorted { $0.day > $1.day }.map { Day(day: $0.day, allow: $0.allow, ask: $0.ask, deny: $0.deny) },
-                             note: fixedNote)
+                             note: unreadable ? unreadableNote : fixedNote)
     }
 }
 
@@ -1219,6 +1424,8 @@ public struct MCPIncidentTimelinePayload: Codable, Equatable {
     /// The end of the evidence chain and, when `witness` was passed, the check of it (see `MCPForensicEvidenceBundlesPayload`).
     public var chainHead: MCPChainHeadPayload? = nil
     public var chainWitness: String? = nil
+    /// 以前につながらなくなって残した証拠の記録(`MCPForensicEvidenceBundlesPayload` と同じ)。
+    public var earlierBrokenLogs: [MCPBrokenEvidenceLogPayload]? = nil
 }
 
 /// One evidence bundle named by timeline records, checked against `chain.log` (see `ForensicChain.check`).
@@ -1264,6 +1471,8 @@ public struct MCPNetworkHistoryPayload: Codable, Equatable, MCPUnreadableRecordP
 public enum MCPResponseFormatting {
     private static let trustedNetworksKey = "RoamSwitch.trustedNetworks"
     private static let manualOverrideKey = "RoamSwitch.manualOverrideLevel"
+    /// 手の指定より自動のレベルのほうが厳しい間は、自動のほうを使う印(`AppState.manualOverrideIsFloor`)。
+    static let manualOverrideIsFloorKey = "RoamSwitch.manualOverrideIsFloor"
     /// Written by `DevicePostureTrust` (app) so the headless tools report the level the app really applies.
     static let postureLowersTrustKey = "RoamSwitch.DevicePosture.LowersTrust"
     private static let awaySecurityLevelKey = "RoamSwitch.awaySecurityLevel"
@@ -1403,7 +1612,7 @@ public enum MCPResponseFormatting {
         if report.items.contains(where: { $0.checkId == "exposed_ports" }) {
             caveats.append(exposedPortsVisibilityCaveat)
         }
-        if report.items.contains(where: { $0.checkId == "exposed_ports" && $0.inconclusiveReason == "tool_failed" }) {
+        if report.items.contains(where: { $0.checkId == "exposed_ports" && $0.inconclusiveReason == "tool_failed" && !$0.isApplicable }) {
             caveats.append(exposedPortsUnmeasuredCaveat)
         }
         if report.items.contains(where: { configOnlyCheckIds.contains($0.checkId) }) {
@@ -1444,7 +1653,7 @@ public enum MCPResponseFormatting {
 
     // MARK: verify_security_findings
 
-    /// 1回に指定できる checkId の上限(超過分は無視して注意書きを付ける)。全28項目より十分大きく、
+    /// 1回に指定できる checkId の上限(超過分は無視して注意書きを付ける)。一度に直す指摘の数より十分大きく、
     /// 巨大な引数でレスポンスが膨らまないための歯止め。
     public static let maxVerifyCheckIds = 50
     /// 未知の checkId をそのまま返すときの最大文字数(入力はエージェント由来で信頼できない)。
@@ -1545,7 +1754,7 @@ public enum MCPResponseFormatting {
         }
         if evaluated.contains("exposed_ports") {
             caveats.append(exposedPortsVisibilityCaveat)
-            if results.contains(where: { $0.checkId == "exposed_ports" && $0.reason == "tool_failed" }) {
+            if let ports = itemsById["exposed_ports"], ports.inconclusiveReason == "tool_failed", !ports.isApplicable {
                 caveats.append(exposedPortsUnmeasuredCaveat)
             }
         }
@@ -1606,6 +1815,15 @@ public enum MCPResponseFormatting {
 
     // MARK: get_guard_status / activeSecurityLevel
 
+    /// アプリがいま当てているレベル。アプリの新しい記録がなければ、設定からの計算(`resolveActiveSecurityLevel`)。
+    /// ゲートウェイは、計算するときだけ調べる。
+    static func activeLevel(gatewayMAC: @autoclosure () -> String?, defaults: UserDefaults, now: Date = Date()) -> ReportedLevel {
+        if let record = ActiveLevelRecord.read(defaults: defaults, now: now) {
+            return ReportedLevel(level: record.level, secondsAgo: record.secondsAgo, raisedByIsolation: record.raisedByIsolation)
+        }
+        return ReportedLevel(level: resolveActiveSecurityLevel(gatewayMAC: gatewayMAC(), defaults: defaults), secondsAgo: nil)
+    }
+
     /// Replicates `AppState.activeSecurityLevel`'s UserDefaults-backed
     /// precedence (manual override > matched trusted network > away-level
     /// default) without touching `AppState` itself, which pulls in
@@ -1616,9 +1834,13 @@ public enum MCPResponseFormatting {
     ) -> SecurityLevel {
         if let savedOverride = defaults.string(forKey: manualOverrideKey),
            let override = SecurityLevel(rawValue: savedOverride) {
-            return override
+            guard defaults.bool(forKey: manualOverrideIsFloorKey) else { return override }
+            return override.stricter(automaticSecurityLevel(gatewayMAC: gatewayMAC, defaults: defaults))
         }
+        return automaticSecurityLevel(gatewayMAC: gatewayMAC, defaults: defaults)
+    }
 
+    private static func automaticSecurityLevel(gatewayMAC: String?, defaults: UserDefaults) -> SecurityLevel {
         if let gatewayMAC,
            let data = defaults.data(forKey: trustedNetworksKey),
            let networks = try? JSONDecoder().decode([TrustedNetwork].self, from: data),
@@ -1681,7 +1903,9 @@ public enum MCPResponseFormatting {
         agentSetupBaselineAccepted: Bool = false,
         agentCheck: MCPAgentCheckPayload? = nil
     ) -> MCPGuardStatusPayload {
-        let level = resolveActiveSecurityLevel(gatewayMAC: gatewayMAC, defaults: defaults)
+        let reported = activeLevel(gatewayMAC: gatewayMAC, defaults: defaults, now: now)
+        let level = reported.level
+        let unusable = UnusableSettingsRecord.read(defaults: defaults, now: now)
         let health = readerHealth ?? GuardReaderHealthStore.all(defaults: defaults)
         let iso = ISO8601DateFormatter()
         func time(_ t: Double?) -> String? { t.map { iso.string(from: Date(timeIntervalSince1970: $0)) } }
@@ -1703,8 +1927,9 @@ public enum MCPResponseFormatting {
                                            linesDropped: $0.linesDropped, oversizeDropped: $0.oversizeDropped,
                                            filesUnreadable: $0.filesUnreadable, filesUnreadableAt: time($0.filesUnreadableAt),
                                            foldersUnreadable: $0.foldersUnreadable, filesTruncated: $0.filesTruncated,
-                                           scopeLimited: $0.scopeLimited, readLimited: $0.readLimited, readLimitedAt: time($0.readLimitedAt),
-                                           skippedSamples: $0.skippedSamples, lastDropAt: time($0.lastDropAt))
+                                           scopeLimited: $0.scopeLimited, foldersNotFinished: $0.foldersNotFinished, readLimited: $0.readLimited, readLimitedAt: time($0.readLimitedAt),
+                                           skippedSamples: $0.skippedSamples, lastDropAt: time($0.lastDropAt),
+                                           gapsWhileNotRunning: $0.gapsWhileDown, lastNotRunningAt: time($0.lastDownAt))
                 }
             }
         }
@@ -1831,26 +2056,36 @@ public enum MCPResponseFormatting {
                 out.liveStateDetail = loss
             }
             if g.key == "agentSetupWatch", !g.enabledInSettings, agentWatchSwitch { out.liveStateReason = "no_baseline" }
+            // 下の確認は「一部のみ動作」のガードにも行う。取りこぼしの記録は 24 時間残るので、そのあいだに止まったガードを「一部のみ動作」と
+            // 出さないため。止まっている理由を優先し、取りこぼしの説明(`liveStateDetail`)は消す。
+            func canStop(_ e: MCPGuardEntryPayload) -> Bool { e.liveState == "on" || e.liveState == "partial" }
+            func stop(_ e: inout MCPGuardEntryPayload, _ reason: String?) {
+                e.liveState = "off"
+                e.liveStateReason = reason
+                e.liveStateDetail = nil
+            }
             // The outbound scan notices are counted by the content-filter system extension: without it the switch does nothing.
-            if (g.key == "outboundScanWatch" || g.key == "beaconPeriodicityWatch"), g.enabledInSettings, out.liveState == "on",
+            if (g.key == "outboundScanWatch" || g.key == "beaconPeriodicityWatch"), g.enabledInSettings, canStop(out),
                let enforcement = LinkGuardEnforcement.read(defaults: defaults, now: now.timeIntervalSince1970), enforcement != .systemExtension {
-                out.liveState = "off"
-                out.liveStateReason = enforcement == .waitingForApproval ? "system_extension_not_approved" : "system_extension_not_active"
+                stop(&out, enforcement == .waitingForApproval ? "system_extension_not_approved" : "system_extension_not_active")
             }
             // The DNS threat guard sets the provider's servers only where the network reaches them. Where it does not, the network's
             // own DNS is in use: the guard is on in the settings and blocks nothing here.
-            if g.key == "dnsThreatGuard", g.enabledInSettings, out.liveState == "on",
-               let reach = SecureDNSReach.read(defaults: defaults, now: now.timeIntervalSince1970), reach.unreachable {
-                out.liveState = "off"
-                out.liveStateReason = SecureDNSReach.reasonCode
-                out.liveStateDetail = SecureDNSReach.detail(provider: reach.provider)
+            if g.key == "dnsThreatGuard", g.enabledInSettings, canStop(out),
+               let reach = SecureDNSReach.read(defaults: defaults, now: now.timeIntervalSince1970) {
+                if reach.state.isStandby {
+                    // 設定どおりか、通信そのものが止まっている。壊れてはいないので、理由だけを添える。
+                    out.liveStateReason = reach.state.reasonCode
+                } else if let reason = reach.state.reasonCode {
+                    stop(&out, reason)
+                    if reach.state == .unreachable { out.liveStateDetail = SecureDNSReach.detail(provider: reach.provider) }
+                }
             }
             // The pre-exec block is the Endpoint Security extension: with the switch on but the extension not approved, not
             // allowed Full Disk Access or not running, nothing is stopped, whatever the switch says.
-            if g.key == "preExecBlock", g.enabledInSettings, out.liveState == "on",
+            if g.key == "preExecBlock", g.enabledInSettings, canStop(out),
                let enforcement = ESEnforcement.read(purpose: ESPurpose.execBlock, defaults: defaults, now: now.timeIntervalSince1970), !enforcement.isActive {
-                out.liveState = "off"
-                out.liveStateReason = enforcement.reasonCode
+                stop(&out, enforcement.reasonCode)
             }
             // Which way the guard sees the change it watches: through the Endpoint Security extension ("es") or by its own older way
             // ("fallback", with the extension's reason). Two guards have no older way (real credential files, log and history tampering):
@@ -1860,21 +2095,22 @@ public enum MCPResponseFormatting {
                 out.esRoute = route.state.rawValue
                 out.esRouteReason = route.reason
                 // A guard that has just started and whose watch the extension has not taken up yet is starting, not stopped.
-                if ESGuardRouteState.hasNoFallback(key: g.key), g.enabledInSettings, out.liveState == "on", route.state == .fallback,
+                if ESGuardRouteState.hasNoFallback(key: g.key), g.enabledInSettings, canStop(out), route.state == .fallback,
                    !ESGuardRouteState.isStarting(route, now: now.timeIntervalSince1970) {
-                    out.liveState = "off"
-                    out.liveStateReason = route.reason ?? "es_not_active"
+                    stop(&out, route.reason ?? "es_not_active")
                 }
+            }
+            if g.key == "credentialHoneytokenGuard", g.enabledInSettings {
+                out.decoyPlacement = DecoyPlacementStore.read(key: DecoyPlacementStore.honeytokenKey, defaults: defaults).map(MCPDecoyPlacementPayload.init)
             }
             // The account watch is only the Endpoint Security extension: with the switch on but the extension not approved, not
             // allowed Full Disk Access or not running, nothing is watched, whatever the switch says.
             if let use = Self.endpointSecurityInputUses[g.key], g.enabledInSettings || g.key == "webWorkerCrashWatch" {
                 out.input = Self.endpointSecurityInput(use: use, defaults: defaults, now: now.timeIntervalSince1970)
             }
-            if Self.endpointSecurityWatchKeys.contains(g.key), g.enabledInSettings, out.liveState == "on",
+            if Self.endpointSecurityWatchKeys.contains(g.key), g.enabledInSettings, canStop(out),
                let enforcement = ESEnforcement.read(purpose: ESPurpose.systemEvents, defaults: defaults, now: now.timeIntervalSince1970), !enforcement.isActive {
-                out.liveState = "off"
-                out.liveStateReason = enforcement.reasonCode
+                stop(&out, enforcement.reasonCode)
             }
             return out
         }
@@ -1894,12 +2130,16 @@ public enum MCPResponseFormatting {
         let isolatedPorts = ((defaults.array(forKey: isolatedDevPortsKey) as? [Int]) ?? []).sorted()
 
         var allowedVolumeCount = 0
-        if let data = ProtectedSettingsFile.effectiveValue(usbAllowedVolumesKey, read: protected, legacy: defaults) as? Data,
-           let array = (try? JSONSerialization.jsonObject(with: data)) as? [Any] {
-            allowedVolumeCount = array.count
+        var allowedVolumesOverLimit = false
+        if let data = ProtectedSettingsFile.effectiveValue(usbAllowedVolumesKey, read: protected, legacy: defaults) as? Data {
+            do {
+                allowedVolumeCount = (try OutsideJSON.object(with: data) as? [Any])?.count ?? 0
+            } catch is OutsideJSON.TooDeep { allowedVolumesOverLimit = true } catch {}
         }
 
         var caveats: [String] = []
+        if case .untrusted = protected { caveats.append(ProtectedSettingsFile.unreadableNote) }
+        if allowedVolumesOverLimit { caveats.append(String(format: loc("%@: 読み取れません"), "usbStorageAllowedVolumeCount")) }
         caveats.append(loc("enabledInSettings は、Settingsのトグルだけを示します。liveState には、アプリが保存したPro版の有効の記録と、ヘルパーの接続の記録も使います。このツールは別プロセスなので、ライセンスの署名は検証しません。"))
         caveats.append(loc("usingDefault が true の項目は、ユーザーが一度も切り替えていない既定値です。ポート異常ガード・着信ポートスキャン検知・ARPスプーフィング自動封じ込め・ランタイム脅威封じ込め・ランサムウェア検知（カナリア・エントロピー）・認証情報ハニートークン・重要パスの改ざん監視・依存関係ロックファイルの改ざん監視・定期ログ監査は、Pro版を有効化した時点で一度だけ自動的にオンになります。USBキーボード／ストレージ・Bluetooth・ClickFix・Docker・ゲートウェイARP固定・プロセス実行記録・ブラウザ認証情報の監視・VPNは、Proでも既定ではオフです。"))
         caveats.append(loc("liveState が off のとき、そのガードは入力を読めていないか、必要なPro版やヘルパーがありません(入力は readers に、Pro版とヘルパーは liveStateReason に理由があります)。partial は、直近24時間に入力を取りこぼしたことを示します。gaps は、読み取りが止まってから再開するまでの間に起きたことを見られなかった回数で、再開しても遡って読むことはありません。unknown は、まだ状態の報告がないことを示します。ヘルパーが止まっていると記録は更新されません。"))
@@ -1923,7 +2163,13 @@ public enum MCPResponseFormatting {
                 MCPFeedUpdatePayload.make(feed: name, record: FeedUpdateStatusStore.read(name, defaults: defaults), stale: staleNow.contains { $0.feed == name })
             },
             preset: presetPayload(defaults: defaults),
-            agentCheck: agentCheck
+            agentCheck: agentCheck,
+            tailscaleWaitingToConnect: vpnBackend == "tailscale" && TailscaleWaitRecord.secondsAgo(defaults: defaults) != nil ? true : nil,
+            activeSecurityLevelSource: reported.source,
+            activeSecurityLevelSecondsAgo: reported.secondsAgo,
+            activeSecurityLevelReason: reported.raisedByIsolation ? "isolation" : nil,
+            unusableSettings: unusable?.items,
+            unusableSettingsSecondsAgo: unusable?.secondsAgo
         )
     }
 
@@ -1951,25 +2197,25 @@ public enum MCPResponseFormatting {
 
     static func containmentSourceLabel(_ source: ContainmentIncidentSource) -> String {
         switch source {
-        case .arpSpoof: return loc("ARPスプーフィング自動封じ込め")
-        case .ransomwareCanary: return loc("ランサムウェア・カナリアガード")
-        case .runtimeThreat: return loc("ランタイム脅威封じ込め (XProtect連動)")
-        case .portAnomaly: return loc("ポート異常ガード")
-        case .clickFix: return loc("ClickFixガード（不審なコマンド検知）")
-        case .execRecorder: return loc("プロセス実行レコーダー（相関ルール）")
-        case .ransomwareEntropy: return loc("汎用ランサムウェア検知（エントロピー解析）")
+        case .arpSpoof: return loc("ARPスプーフィング（なりすまし通信）検知時に自動遮断")
+        case .ransomwareCanary: return loc("ランサムウェアおとりファイル検知")
+        case .runtimeThreat: return loc("XProtectのマルウェア検知時に自動でネットワーク遮断")
+        case .portAnomaly: return loc("未知のリスニングポートを自動遮断")
+        case .clickFix: return loc("不審なTerminalコマンド(ClickFix対策)検知時に自動遮断")
+        case .execRecorder: return loc("プロセス実行の記録")
+        case .ransomwareEntropy: return loc("汎用ランサムウェア検知(エントロピー解析)")
         case .honeytoken: return loc("認証情報ハニートークン")
         case .browserCredentialWatch: return loc("ブラウザ認証情報アクセス監視")
         case .credentialFileWatch: return loc("認証情報ファイルの読み取り監視")
         case .logTamperWatch: return loc("ログと履歴の消去の検知")
-        case .reverseShellWatch: return loc("リバースシェル検知")
-        case .networkSettingsWatch: return loc("ネットワーク設定の変化の監視")
-        case .sshGuard: return loc("SSH総当たり検知")
+        case .reverseShellWatch: return loc("リバースシェルを常時監視")
+        case .networkSettingsWatch: return loc("ネットワーク設定の変化を監視")
+        case .sshGuard: return loc("SSH総当たりの検知と遮断")
         case .vulnerabilityAcceptance: return loc("脆弱性の受容")
-        case .criticalPathFim: return loc("重要ファイルの改ざん監視")
+        case .criticalPathFim: return loc("重要システムファイルの改ざんを定期監視")
         case .forensicCapture: return loc("証拠バンドルの保存")
         case .rmmInstallerUnofficialSource: return loc("リモートアクセスツールの非公式配布元検知")
-        case .persistence: return loc("自動起動の登録の検知")
+        case .persistence: return loc("新規の自動起動登録(LaunchAgent/Daemon)を監視")
         case .tailnetRoute: return loc("Tailscaleの経路とLANの重なり")
         }
     }
@@ -1994,6 +2240,13 @@ public enum MCPResponseFormatting {
         case "air_gap_recommended": return loc("ネットワーク全遮断 (Air-Gap) を推奨（自動の対応の上限）")
         // A ransomware detection while already isolated, and a pause the helper did not do or confirm (were shown as the token).
         case "process_paused": return loc("書き込んだプロセスを一時停止")
+        case "air_gap_process_paused": return loc("ネットワーク全遮断 (Air-Gap) と、書き込んだプロセスの一時停止")
+        // 検知の記録は、一時停止を頼む前に書く。結果は、頼んだあとの別の記録に出る。
+        case "process_pause_requested": return loc("書き込んだプロセスの一時停止を依頼")
+        case "air_gap_process_pause_requested": return loc("ネットワーク全遮断 (Air-Gap) と、書き込んだプロセスの一時停止を依頼")
+        case "process_pause_confirmed": return loc("プロセスの一時停止を確認")
+        case "process_pause_not_requested": return loc("人が再開したため、一時停止は頼んでいない")
+        case "process_already_ended": return loc("プロセスはすでに終了（一時停止はしていない）")
         case "process_pause_failed": return loc("プロセスの一時停止に失敗")
         case "process_pause_unconfirmed": return loc("プロセスの一時停止を確かめられなかった")
         case "not_counted_user_allowlist": return loc("除外プログラムの書き込みのため数えなかった")
@@ -2166,7 +2419,7 @@ public enum MCPResponseFormatting {
     }
 
     /// What `evidenceChecks` means, in the Linux edition's wording.
-    static let evidenceChecksNote = "evidenceChecks compares each evidence bundle the events refer to (evidenceRefs[].bundle) with chain.log as it is now. matches: the chain is intact and the manifest is as recorded. bundle_missing: pruned or deleted. manifest_altered: the manifest differs from the one recorded at capture. ref_changed: the hash held by the timeline differs from the chain's. chain_broken: the chain was edited (chainBrokenAt is the first bundle that no longer follows). anchor_removed: the chain begins with a start mark, the bundle was captured after it, and its line is gone (cut off the end). not_anchored: the chain has no line for it (a bundle from before the chain, or a chain with no start mark). chainHead is the end of the chain now ({seq, chain}); keep it elsewhere and pass it back as witness \"SEQ:HASH\" to get chainWitness: consistent, truncated (the chain has fewer lines), diverged (that line differs), invalid or chain_broken. unchecked: the chain could not be read. stale: true means the reference no longer matches and the evidence should not be relied on without checking get_forensic_evidence_bundles."
+    static let evidenceChecksNote = "evidenceChecks compares each evidence bundle the events refer to (evidenceRefs[].bundle) with chain.log as it is now. matches: the chain is intact and the manifest is as recorded. bundle_missing: pruned or deleted. manifest_altered: the manifest differs from the one recorded at capture. ref_changed: the hash held by the timeline differs from the chain's. chain_broken: the chain does not follow on (chainBrokenAt is the first bundle that no longer follows), or the bundle belongs to a log that was found broken earlier (earlierBrokenLogs) and has no line in its readable part. A chain can stop following on because it was edited, or because an earlier version saved two bundles at the same time; the log itself does not tell which. earlierBrokenLogs lists the logs found broken and kept, even when the chain in use now is intact: tell the person about them. anchor_removed: the chain begins with a start mark, the bundle was captured after it, and its line is gone (cut off the end). not_anchored: the chain has no line for it (a bundle from before the chain, or a chain with no start mark). chainHead is the end of the chain now ({seq, chain}); keep it elsewhere and pass it back as witness \"SEQ:HASH\" to get chainWitness: consistent, truncated (the chain has fewer lines), diverged (that line differs), in_broken_log (the head is from a log in earlierBrokenLogs), invalid or chain_broken. unchecked: the chain could not be read. stale: true means the reference no longer matches and the evidence should not be relied on without checking get_forensic_evidence_bundles."
 
     /// `chain`: the check of the whole stored file (nil: not checked). `evidenceChecks`: how each evidence bundle the records name stands against the anchor chain (empty: none named or not checked). `readerHealth`: the reader-health records saved
     /// now, so a gap recorded after a record was written still marks it `blindNear` (nil: only the stored mark).
@@ -2175,7 +2428,8 @@ public enum MCPResponseFormatting {
                                                    readerHealth: [String: GuardReaderHealth]? = nil,
                                                    evidenceChecks: [MCPEvidenceCheckPayload] = [],
                                                    chainHead: MCPChainHeadPayload? = nil,
-                                                   chainWitness: String? = nil) -> MCPIncidentTimelinePayload {
+                                                   chainWitness: String? = nil,
+                                                   earlierBrokenLogs: [MCPBrokenEvidenceLogPayload]? = nil) -> MCPIncidentTimelinePayload {
         let iso = ISO8601DateFormatter()
         let isBlind: (ContainmentIncidentEvent) -> Bool = { e in
             e.blindNear || (readerHealth.map { IncidentBlindSpot.isBlindNear(e, records: $0) } ?? false)
@@ -2240,7 +2494,8 @@ public enum MCPResponseFormatting {
         let incidents = reconcileIncidents(events: events, blindNear: isBlind)
         var result = MCPIncidentTimelinePayload(unresolvedCount: unresolved, events: payloads, caveats: caveats, incidents: incidents,
                                                 openIncidentCount: incidents.filter { $0.status == "open" }.count, recordFile: fileName)
-        result.chain = chain.map {
+        // 読めなかった記録は、つながりも確かめていない。
+        result.chain = (fileState == .unreadable ? nil : chain).map {
             MCPIncidentChainPayload(intact: $0.intact, verifiedCount: $0.verified, legacyCount: $0.legacy, breakEventIds: $0.breaks.map(\.uuidString))
         }
         if !evidenceChecks.isEmpty {
@@ -2249,6 +2504,8 @@ public enum MCPResponseFormatting {
         }
         result.chainHead = chainHead
         result.chainWitness = chainWitness
+        result.earlierBrokenLogs = earlierBrokenLogs
+        if earlierBrokenLogs != nil, result.evidenceChecksNote == nil { result.evidenceChecksNote = evidenceChecksNote }
         return result
     }
 
@@ -2291,6 +2548,7 @@ public enum MCPResponseFormatting {
             score: report.score,
             riskLevel: report.riskLevel.rawValue,
             isHTTPS: report.isHTTPS,
+            schemeGiven: report.schemeGiven,
             riskFactors: report.riskFactors.map {
                 MCPLinkRiskFactorPayload(
                     title: $0.title,
@@ -2322,6 +2580,8 @@ public struct MCPLinkAuditPayload: Codable, Equatable {
     public let score: Int
     public let riskLevel: String
     public let isHTTPS: Bool
+    /// False when the address as given named neither http nor https: it was analysed as https, which was not confirmed.
+    public let schemeGiven: Bool
     public let riskFactors: [MCPLinkRiskFactorPayload]
     /// What the network part did: `performed` (the redirects were followed and the certificate date read with HEAD requests,
     /// or an email address's MX/SPF/DMARC records were looked up), `disabled` (the switch in the link check window is off,
@@ -2377,6 +2637,8 @@ public struct MCPRansomwareRecoverySnapshotsPayload: Codable, Equatable, MCPUnre
     public var vault: MCPVaultSummaryPayload? = nil
     /// Absent until the first check ran. `verified` means the snapshot was mounted and read; `checked` means only that the pieces are in place.
     public var verification: MCPSnapshotVerificationPayload? = nil
+    /// false: 今回は macOS から一覧を取れず、`exists` は前に確かめた値のまま。取れたときは省く。
+    public var existsRechecked: Bool? = nil
 }
 
 /// The last check of the recovery snapshots. `status`: `verified` (the snapshot was mounted and a marker file and the Documents
@@ -2424,6 +2686,8 @@ public struct MCPRansomwareSnapshotErrorPayload: Codable, Equatable {
 enum MCPRansomwareRecoveryFormatting {
     static let detectionNote = "Taken when a detection fired, so it may already contain files encrypted before the detection. It is NOT a source to recover pre-encryption data from; use the recommended pre-damage snapshot."
 
+    static let notRecheckedNote = "The list of local snapshots could not be read from macOS this time (`existsRechecked` is false): `exists` is the last known value, not a fresh check. A snapshot shown as existing may be gone."
+
     static let generalNotes: [String] = [
         "Read-only: this tool never creates, deletes or mounts a snapshot, and there is no MCP tool that restores anything. Recovery is always manual and file-level, from the RoamSwitch Ransomware Recovery window: files are copied to ~/RoamSwitch-Recovered/<snapshot id>/, and current files are never overwritten. A whole-volume restore is not offered.",
         "macOS may delete local snapshots on its own after about 24 hours, and sooner when free space is low; `exists` is re-checked against the disk on every call.",
@@ -2464,11 +2728,12 @@ enum MCPRansomwareRecoveryFormatting {
                     note: $0.kind == .detection ? detectionNote : nil
                 )
             },
-            notes: generalNotes,
+            notes: status.existsRechecked ? generalNotes : [notRecheckedNote] + generalNotes,
             lastSnapshotError: status.lastFailure.map {
                 MCPRansomwareSnapshotErrorPayload(message: $0.message, at: iso.string(from: $0.at), consecutiveFailures: $0.consecutive)
             }
         )
+        payload.existsRechecked = status.existsRechecked ? nil : false
         payload.verification = status.verification.map {
             MCPSnapshotVerificationPayload(
                 status: $0.status.rawValue,

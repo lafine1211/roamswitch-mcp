@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -21,11 +21,14 @@ public enum SecurityLevel: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    public var shortName: String {
+    public var shortName: String { loc(shortNameKey) }
+
+    /// 訳す前の `shortName`。
+    var shortNameKey: String {
         switch self {
-        case .open: return loc("信頼(オープン)")
-        case .balanced: return loc("標準保護")
-        case .lockdown: return loc("ロックダウン")
+        case .open: return "信頼(オープン)"
+        case .balanced: return "標準保護"
+        case .lockdown: return "ロックダウン"
         }
     }
 
@@ -99,4 +102,18 @@ public struct TrustedNetwork: Identifiable, Codable, Equatable {
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         linkSecurity = try container.decodeIfPresent(String.self, forKey: .linkSecurity)
     }
+}
+
+extension SecurityLevel {
+    /// 大きいほど厳しい。
+    var strictness: Int {
+        switch self {
+        case .open: return 0
+        case .balanced: return 1
+        case .lockdown: return 2
+        }
+    }
+
+    /// 2 つのうち、厳しいほう。
+    func stricter(_ other: SecurityLevel) -> SecurityLevel { strictness >= other.strictness ? self : other }
 }

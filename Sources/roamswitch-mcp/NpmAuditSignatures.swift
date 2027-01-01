@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -188,7 +188,7 @@ enum NpmAuditSignatures {
         var truncated = false
         let reader = outputPipe.fileHandleForReading
         while true {
-            guard let chunk = try? reader.read(upToCount: 64 * 1024), !chunk.isEmpty else { break }
+            guard let chunk = autoreleasepool(invoking: { try? reader.read(upToCount: 64 * 1024) }), !chunk.isEmpty else { break }
             if data.count < maxOutputBytes {
                 data.append(chunk.prefix(maxOutputBytes - data.count))
                 if data.count >= maxOutputBytes { truncated = true }

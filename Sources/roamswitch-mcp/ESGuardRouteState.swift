@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -15,6 +15,8 @@ enum ESGuardRouteState: String, Codable, Equatable {
 
     static let defaultsKeyPrefix = "RoamSwitch.ESGuardRouteV1."
     static let freshSecs: Double = 300
+    /// ガードは動いているが、見張るファイルがまだ 1 つもない。止まっているのではない(拡張へ渡す監視がないだけ)。
+    static let nothingToWatch = "nothing_to_watch"
 
     /// The app writes the state for the MCP server (a separate process that cannot read the extension's report through
     /// the system extension manager), one record per guard.
@@ -27,10 +29,10 @@ enum ESGuardRouteState: String, Codable, Equatable {
     /// `since` is when the guard started (written while it is on the fallback), so a reader can tell a start in progress
     /// from a guard that has been without the extension for long.
     static func write(_ state: ESGuardRouteState, reason: String?, guardID: String, now: Double, since: Double? = nil, defaults: UserDefaults = .standard) {
-        var record: [String: Any] = ["route": state.rawValue, "at": now]
+        var record: [String: Any] = ["route": state.rawValue]
         if let reason { record["reason"] = reason }
         if let since { record["since"] = since }
-        defaults.set(record, forKey: defaultsKeyPrefix + guardID)
+        defaults.setStamped(record, forKey: defaultsKeyPrefix + guardID, now: now, freshSecs: freshSecs)
     }
 
     static func read(_ guardID: String, defaults: UserDefaults, now: Double) -> (state: ESGuardRouteState, reason: String?, since: Double?)? {

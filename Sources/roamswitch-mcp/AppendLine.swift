@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -41,7 +41,7 @@ enum AppendLine {
     /// never synced, and its writer was never told it was written). Returns whether anything was cut.
     @discardableResult
     static func cutTornTail(of url: URL, isWhole: (Data) -> Bool) -> Bool {
-        guard let h = try? FileHandle(forUpdating: url) else { return false }
+        guard let h = RegularFile.openForUpdating(atPath: url.path) else { return false }
         defer { try? h.close() }
         guard let data = try? h.readToEnd(), !data.isEmpty else { return false }
         let n = wholeLinesLength(data, isWhole: isWhole)

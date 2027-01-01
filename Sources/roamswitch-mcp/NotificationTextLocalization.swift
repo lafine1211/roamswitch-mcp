@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -145,21 +145,15 @@ final class NotificationTextParser {
         /// The fixed text between the values, in order (first: before the first value, last: after the last).
         let chunks: [String]
 
-        /// Whether the regex can match at all, read without it: the text starts with the first piece, ends with the last
-        /// (or with the last and one line break: `$`), and has the others in order. The regex (`^a(.*?)b(.*?)c$`) is
-        /// tried only then. 2026-12-21 (9265): tried on every span of lines of a long notice, the regexes of formats that
+        /// Whether the regex can match at all, read without it: the text starts with the first piece, ends with the last,
+        /// and has the others in order. The regex (`^a(.*?)b(.*?)c\z`) is tried only then. 2026-12-21 (9265): tried on every span of lines of a long notice, the regexes of formats that
         /// could not match took 4 s of the main thread per notice (twice: the history and the identical-alert gate).
         func mayMatch(_ text: String) -> Bool {
             let t = text as NSString
             guard let first = chunks.first, let last = chunks.last else { return true }
-            guard t.hasPrefixLiteral(first) else { return false }
-            var end = t.length
-            if !t.hasSuffixLiteral(last) {
-                guard let cut = t.lengthWithoutOneLineBreak, (t.substring(to: cut) as NSString).hasSuffixLiteral(last) else { return false }
-                end = cut
-            }
+            guard t.hasPrefixLiteral(first), t.hasSuffixLiteral(last) else { return false }
             var from = (first as NSString).length
-            let stop = end - (last as NSString).length
+            let stop = t.length - (last as NSString).length
             // The first and last pieces would overlap: no room for them both.
             guard from <= stop else { return false }
             for chunk in chunks.dropFirst().dropLast() where !chunk.isEmpty {
@@ -177,9 +171,13 @@ final class NotificationTextParser {
     /// others). Its format is nearly all value, so it is not one of `formats`; a line that starts with it is read as
     /// the bullet and the rest, and drawn with the reader's bullet.
     private let bullet: String?
+    private let localeCode: String
+    /// `exact` の文のうち、いちばん行の多いものの行数。
+    private let exactLines: Int
 
     /// `entries` are the catalog's keys with their values in one language.
-    init(entries: [(key: String, value: String)]) {
+    init(entries: [(key: String, value: String)], localeCode: String) {
+        self.localeCode = localeCode
         var exact: [String: String] = [:]
         var formats: [Format] = []
         for (key, value) in entries {
@@ -196,18 +194,20 @@ final class NotificationTextParser {
             var chunks: [String] = []
             var cursor = value.startIndex
             var arguments: [Int] = []
-            var pluralArguments = Set<Int>()
+            var pluralArguments = Set<Int>(), numberArguments = Set<Int>()
             for spec in specs {
-                if spec.isPlural { pluralArguments.insert(spec.argument) }
+                if spec.isPlural { pluralArguments.insert(spec.argument) } else if "dDiuUfF".contains(spec.conversion) { numberArguments.insert(spec.argument) }
                 let chunk = value[cursor..<spec.range.lowerBound].replacingOccurrences(of: "%%", with: "%")
                 chunks.append(chunk)
-                pattern += NSRegularExpression.escapedPattern(for: chunk) + "(.*?)"
+                // 数の場所は、数だけを取る。文も取れる形にすると、「%2$#@n2@ %3$d-mal」のように値が空白だけで隣り合うとき、
+                // 前の値の言葉(「300 Sekunden」)の途中で切れて読めない。
+                pattern += NSRegularExpression.escapedPattern(for: chunk) + (numberArguments.contains(spec.argument) ? Self.numberCapture : "(.*?)")
                 arguments.append(spec.argument)
                 cursor = spec.range.upperBound
             }
             let tail = value[cursor...].replacingOccurrences(of: "%%", with: "%")
             chunks.append(tail)
-            pattern += NSRegularExpression.escapedPattern(for: tail) + "$"
+            pattern += NSRegularExpression.escapedPattern(for: tail) + "\\z"
             let weight = chunks.joined().filter { !$0.isWhitespace }.count
             // A format that is nearly all values ("%@: %@") would match almost anything.
             guard weight >= 2,
@@ -218,7 +218,9 @@ final class NotificationTextParser {
                                   spansLines: chunks.contains { $0.contains("\n") }, pluralArguments: pluralArguments, chunks: chunks))
         }
         self.exact = exact
-        self.formats = formats.sorted { $0.key < $1.key }
+        exactLines = exact.keys.reduce(1) { max($0, $1.utf8.reduce(1) { $0 + ($1 == 10 ? 1 : 0) }) }
+        // 固定の文字の多いものから試す。
+        self.formats = formats.sorted { ($1.weight, $0.key) < ($0.weight, $1.key) }
         self.bullet = entries.first(where: { $0.key == locBulletKey }).flatMap { entry -> String? in
             guard entry.value.hasSuffix("%@") else { return nil }
             let prefix = String(entry.value.dropLast(2))
@@ -234,7 +236,7 @@ final class NotificationTextParser {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         if let cached = cache[code] { return cached }
-        let parser = NotificationTextParser(entries: AppLanguage.catalogKeys.map { ($0, loc($0, localeCode: code)) })
+        let parser = NotificationTextParser(entries: AppLanguage.catalogKeys.map { ($0, loc($0, localeCode: code)) }, localeCode: code)
         cache[code] = parser
         return parser
     }
@@ -249,26 +251,41 @@ final class NotificationTextParser {
         return block(text, candidates)
     }
 
+    /// これより行の多い本文は、1 行ずつ読む。
+    static let mostLinesReadTogether = 400
+
     /// A text of one or more lines: the whole, or else the longest run of lines from the top that matches, then the rest.
-    private func block(_ text: String, _ candidates: [Format]) -> NotificationText {
-        if let whole = match(text, candidates, depth: 0) { return whole }
+    private func block(_ text: String, _ candidates: [Format], depth: Int = 0) -> NotificationText {
         let lines = text.components(separatedBy: "\n")
-        guard lines.count > 1 else { return line(text, candidates) }
+        guard lines.count > 1 else { return line(text, candidates, depth: depth) }
+        // 何行かにわたって当たる書式は、書式の文に改行のあるものだけ(`spansLines`)。
+        let tall = lines.count > Self.mostLinesReadTogether ? [] : candidates.filter(\.spansLines)
+        let together = lines.count > Self.mostLinesReadTogether ? 1 : exactLines
+        var starts: [String.Index] = [], ends: [String.Index] = []
+        var at = text.startIndex
+        for l in lines {
+            starts.append(at)
+            // 「\r\n」は 1 文字と数えられるので、文字ではなく符号の数で進める。
+            ends.append(text.utf8.index(at, offsetBy: l.utf8.count))
+            if ends.count < lines.count { at = text.utf8.index(after: ends[ends.count - 1]) }
+        }
         var parts: [NotificationText] = []
         var i = 0
         while i < lines.count {
             if i > 0 { parts.append(.literal("\n")) }
             var matched: (NotificationText, Int)?
-            var j = lines.count
+            let rest = text[starts[i]...].utf8
+            let here = tall.filter { rest.starts(with: ($0.chunks.first ?? "").utf8) }
+            var j = here.isEmpty ? min(lines.count, i + together) : lines.count
             while j > i + 1 {
-                if let t = match(lines[i..<j].joined(separator: "\n"), candidates, depth: 0) { matched = (t, j); break }
+                if let t = match(String(text[starts[i]..<ends[j - 1]]), here, depth: depth, within: candidates) { matched = (t, j); break }
                 j -= 1
             }
             if let (t, end) = matched {
                 parts.append(t)
                 i = end
             } else {
-                parts.append(line(lines[i], candidates))
+                parts.append(line(lines[i], candidates, depth: depth))
                 i += 1
             }
         }
@@ -277,61 +294,122 @@ final class NotificationTextParser {
 
     /// One line: the whole line, the bullet of a list (`bullet`) and the rest, or a marker in front of it ("🚨 ",
     /// "⚠️ ") and the rest.
-    private func line(_ text: String, _ candidates: [Format]) -> NotificationText {
+    private func line(_ text: String, _ candidates: [Format], depth: Int) -> NotificationText {
         if text.isEmpty { return .literal(text) }
-        if let whole = match(text, candidates, depth: 0) { return whole }
+        if let whole = match(text, candidates, depth: depth) {
+            // 「原因: %@」のような短い書式は、続けて書いた文をまるごと値にする。文に分けたほうが多く読めれば、そちらを取る。
+            if Self.unread(whole) * 2 > text.count, let split = sentences(text, candidates, depth: depth, whole: false),
+               Self.unread(split) < Self.unread(whole) { return split }
+            return whole
+        }
         if let bullet, text.hasPrefix(bullet), text.count > bullet.count {
             let rest = String(text.dropFirst(bullet.count))
-            return .key(locBulletKey, args: [line(rest, candidates)], table: .app)
+            return .key(locBulletKey, args: [line(rest, candidates, depth: depth)], table: .app)
         }
         if let space = text.firstIndex(of: " "), space > text.startIndex {
             let marker = text[..<space]
             let rest = String(text[text.index(after: space)...])
             if !marker.contains(where: { $0.isLetter || $0.isNumber }), !rest.isEmpty,
-               let t = match(rest, candidates, depth: 0) {
+               let t = match(rest, candidates, depth: depth) ?? sentences(rest, candidates, depth: depth) {
                 return .parts([.literal(String(marker) + " "), t])
             }
         }
-        return .literal(text)
+        return sentences(text, candidates, depth: depth) ?? .literal(text)
     }
 
-    private func match(_ text: String, _ candidates: [Format], depth: Int) -> NotificationText? {
+    /// 1 行に続けて書いた文。文の切れ目で分け、前から、いちばん長く読めるところまでを 1 つとする。読めた文がなければ nil。
+    private func sentences(_ text: String, _ candidates: [Format], depth: Int, whole: Bool = true) -> NotificationText? {
+        let cuts = Self.sentenceEnds(in: text)
+        guard !cuts.isEmpty else { return nil }
+        var parts: [NotificationText] = [], start = text.startIndex, found = false
+        while start < text.endIndex {
+            if text[start] == " " {
+                parts.append(.literal(" "))
+                start = text.index(after: start)
+                continue
+            }
+            let ends = cuts.filter { $0 > start } + (whole || start > text.startIndex ? [text.endIndex] : [])
+            var next = ends[0]
+            if let (t, end) = ends.reversed().lazy.compactMap({ end in self.match(String(text[start..<end]), candidates, depth: depth).map { ($0, end) } }).first {
+                parts.append(t)
+                next = end
+                found = true
+            } else {
+                parts.append(.literal(String(text[start..<next])))
+            }
+            start = next
+        }
+        return found ? Self.merged(parts) : nil
+    }
+
+    /// キーとして読めずに、そのまま残った文字の数。
+    private static func unread(_ t: NotificationText) -> Int {
+        switch t {
+        case .literal(let s): return s.count
+        case .parts(let parts): return parts.reduce(0) { $0 + unread($1) }
+        case .key(_, let args, _): return args.reduce(0) { $0 + unread($1) }
+        }
+    }
+
+    /// 文の終わりの、すぐ後ろの場所(文字列の終わりは含まない)。
+    private static func sentenceEnds(in text: String) -> [String.Index] {
+        text.indices.compactMap { i in
+            let next = text.index(after: i)
+            guard next < text.endIndex else { return nil }
+            return "。！？".contains(text[i]) || (".!?".contains(text[i]) && text[next] == " ") ? next : nil
+        }
+    }
+
+    /// `within`: 値の中を読むときに試す書式。値は `text` の一部なので、`text` に当たりうるものだけでよい。
+    private func match(_ text: String, _ candidates: [Format], depth: Int, within: [Format]? = nil) -> NotificationText? {
         if let key = exact[text] { return .key(key) }
-        var best: (format: Format, match: NSTextCheckingResult)?
         let range = NSRange(text.startIndex..., in: text)
-        for f in candidates where f.weight > (best?.format.weight ?? 0) && text.contains(f.anchor) {
+        for f in candidates where text.contains(f.anchor) {
             guard f.mayMatch(text), let m = f.regex.firstMatch(in: text, options: [], range: range) else { continue }
             if !f.spansLines, text.contains("\n"), Self.capturesLineBreak(m, in: text) { continue }
-            best = (f, m)
+            if let t = read(f, m, in: text, depth: depth, within: within ?? candidates) { return t }
         }
-        guard let (format, m) = best else { return nil }
-        var args = [NotificationText](repeating: .literal(""), count: format.argumentCount)
-        var filled = Set<Int>()
+        return nil
+    }
+
+    /// 当たった書式の値を読む。元の文に戻らない読み方(2 度出る値が食い違う、複数形の言い方が違う)なら nil。
+    private func read(_ format: Format, _ m: NSTextCheckingResult, in text: String, depth: Int, within: [Format]) -> NotificationText? {
+        var values: [Int: String] = [:]
         for (group, argument) in format.arguments.enumerated() {
-            guard filled.insert(argument).inserted,
-                  let r = Range(m.range(at: group + 1), in: text) else { continue }
+            guard let r = Range(m.range(at: group + 1), in: text) else { return nil }
             let value = String(text[r])
+            if let first = values[argument], first != value { return nil }
+            values[argument] = value
+        }
+        var args = [NotificationText](repeating: .literal(""), count: format.argumentCount)
+        for (argument, value) in values {
             if format.pluralArguments.contains(argument) {
-                // "55 pts" → "55". A phrase with no number or several stays whole; it then does not render back to the
-                // text, and the caller keeps the text as it was shown.
-                args[argument] = .literal(Self.onlyNumber(in: value) ?? value)
+                // "55 pts" → "55".
+                guard let n = Self.onlyNumber(in: value) else { return nil }
+                args[argument] = .literal(n)
             } else if depth < Self.maxDepth, !value.isEmpty {
-                let inner = formats.filter { value.contains($0.anchor) }
-                args[argument] = match(value, inner, depth: depth + 1) ?? .literal(value)
+                let inner = within.filter { value.contains($0.anchor) }
+                // 値の中に、何行か、何文か続くことがある。
+                args[argument] = block(value, inner, depth: depth + 1)
             } else {
                 args[argument] = .literal(value)
             }
         }
-        return .key(format.key, args: args, table: .app)
+        let read = NotificationText.key(format.key, args: args, table: .app)
+        guard format.pluralArguments.isEmpty || NotificationTextLocalization.render(read, localeCode: localeCode) == text else { return nil }
+        return read
     }
 
-    private static let numberPattern = try! NSRegularExpression(pattern: "-?[0-9]+")
+    /// 数を書く値(`%d` など)。数でない文は当てない。
+    private static let numberCapture = "(-?[0-9](?:[0-9.,'’\\u00A0\\u202F]*[0-9])?)"
 
-    /// The one run of digits in `phrase`, or nil when there is none or more than one.
+    private static let numberPattern = try! NSRegularExpression(pattern: "-?[0-9]+(?:[.,'’\\u00A0\\u202F][0-9]{3})*")
+
+    /// The one number in `phrase` ("1.024 Ports" → "1024"), or nil when there is none or more than one.
     static func onlyNumber(in phrase: String) -> String? {
         let matches = numberPattern.matches(in: phrase, range: NSRange(phrase.startIndex..., in: phrase))
         guard matches.count == 1, let r = Range(matches[0].range, in: phrase) else { return nil }
-        return String(phrase[r])
+        return phrase[r].filter { $0 == "-" || $0.isNumber }
     }
 
     private static func capturesLineBreak(_ m: NSTextCheckingResult, in text: String) -> Bool {
@@ -365,13 +443,5 @@ private extension NSString {
     func hasSuffixLiteral(_ p: String) -> Bool {
         let n = (p as NSString).length
         return n <= length && compare(p, options: .literal, range: NSRange(location: length - n, length: n)) == .orderedSame
-    }
-
-    /// The length without one line break at the end (what ICU's `$` also matches before), or nil when it does not end with one.
-    var lengthWithoutOneLineBreak: Int? {
-        if hasSuffix("\r\n") { return length - 2 }
-        guard length > 0 else { return nil }
-        let c = character(at: length - 1)
-        return [0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains(c) ? length - 1 : nil
     }
 }

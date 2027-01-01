@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.17 (build 253). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.18 (build 254). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -7,8 +7,8 @@ import XCTest
 final class DetectionCoverageTests: XCTestCase {
 
     private func guardVocabulary() -> [MCPGuardEntryPayload] {
-        let suite = "com.tetsuharu.RoamSwitch.tests.detection-coverage"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = TestScratch.suiteName("com.tetsuharu.RoamSwitch.tests.detection-coverage")
+        let defaults = TestScratch.defaults(suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         return MCPResponseFormatting.makeGuardStatusPayload(gatewayMAC: nil, defaults: defaults).guards
@@ -42,30 +42,12 @@ final class DetectionCoverageTests: XCTestCase {
 
     /// Every reader-health record has to belong to a guard (so `get_guard_status` shows it), and every guard that reads
     /// something is covered or exempt.
-    func testEveryReaderHealthSourceBelongsToAGuardThatIsCoveredOrExempt() throws {
-        let linked = Set(GuardReaderHealthStore.guardSources.values.flatMap { $0.sources + $0.auxiliary })
+    func testEveryReaderHealthSourceBelongsToAGuardThatIsCoveredOrExempt() {
         let covered = Set(DetectionCoverage.entries.flatMap { $0.sources.filter { $0.kind == "guard" }.map(\.id) })
         let exempt = Set(DetectionCoverage.exemptGuards.keys)
         for guardKey in GuardReaderHealthStore.guardSources.keys {
             XCTAssertTrue(covered.contains(guardKey) || exempt.contains(guardKey), "\(guardKey) reads input but is neither covered nor exempt")
         }
-        // Sources named in the code: forApp(source: "x") and friends. The app's sources are not in the mirror.
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        try SourceTree.require(FileManager.default.fileExists(atPath: root.appendingPathComponent("RoamSwitch").path), "app sources not present")
-        let regex = try NSRegularExpression(pattern: #"(?:forApp\(source:|GuardReaderHealthRecorder\(source:|writeApp\(source:|writeHelper\(source:)\s*"([A-Za-z]+)""#)
-        var used: Set<String> = []
-        for dir in ["RoamSwitch", "RoamSwitchHelper", "Shared"] {
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(dir).path)) ?? []
-            for name in files where name.hasSuffix(".swift") {
-                let text = (try? String(contentsOf: root.appendingPathComponent(dir).appendingPathComponent(name), encoding: .utf8)) ?? ""
-                let range = NSRange(text.startIndex..., in: text)
-                for m in regex.matches(in: text, range: range) {
-                    if let r = Range(m.range(at: 1), in: text) { used.insert(String(text[r])) }
-                }
-            }
-        }
-        XCTAssertFalse(used.isEmpty, "the scan found no reader-health sources: the pattern is stale")
-        XCTAssertTrue(used.subtracting(linked).isEmpty, "reader-health sources no guard shows: \(used.subtracting(linked).sorted())")
     }
 
     func testEveryAuditCheckAndFeatureSourceExists() {

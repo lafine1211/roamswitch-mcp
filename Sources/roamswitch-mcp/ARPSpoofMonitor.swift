@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -21,6 +21,64 @@ public struct ARPMonitorStatus: Equatable {
     /// `false` なら「疑いなし」は何とも照合していない。このプロセス自身の前回観測は基準にしない
     /// (最初の観測の時点で既に偽造されていれば、2回目以降も「一致」してしまうため)。
     public var hadBaseline: Bool = true
+
+    /// 疑いがないとは言い切れない理由。疑いを検知していれば、それが答えなので nil。
+    var unconfirmedReason: String? {
+        if isSpoofingDetected { return nil }
+        if !gatewayKnown { return "gateway_unknown" }
+        return hadBaseline ? nil : "no_baseline"
+    }
+
+    /// 画面に出す状態。なりすましが理由の隔離中は、いまルーターがどう見えていても、疑いが残っているものとして出す。
+    func shown(isolation: ARPIsolation, localeCode: String = AppLanguage.activeLocaleCode) -> ARPShown {
+        func t(_ key: String) -> String { loc(key, localeCode: localeCode) }
+        switch isolation {
+        case .cut:
+            return ARPShown(warns: true, text: "⚠️ " + t(ARPShown.cutKey), advice: t(ARPShown.releaseKey), unconfirmedReason: nil)
+        case .suspected:
+            return ARPShown(warns: true, text: t("⚠️ スプーフィング疑い検知"), advice: t(ARPShown.leaveKey), unconfirmedReason: nil)
+        case .none:
+            if isSpoofingDetected {
+                return ARPShown(warns: true, text: t("⚠️ ARPスプーフィング疑い: ゲートウェイMACアドレスが急変しました"), advice: t(ARPShown.leaveKey), unconfirmedReason: nil)
+            }
+            let text: String, advice: String?
+            switch unconfirmedReason {
+            case "gateway_unknown": (text, advice) = (t(ARPShown.unreadKey), t(ARPShown.unreadAdviceKey))
+            case "no_baseline": (text, advice) = (t(ARPShown.notComparedKey), t(ARPShown.notComparedAdviceKey))
+            default: (text, advice) = (t("正常（スプーフィング未検知）"), nil)
+            }
+            return ARPShown(warns: false, text: text, advice: advice, unconfirmedReason: unconfirmedReason)
+        }
+    }
+}
+
+/// ルーターのなりすましが理由の隔離が、いまあるか。
+enum ARPIsolation: Equatable {
+    case none
+    /// 通信を止めている。
+    case cut
+    /// 隔離を始めたが、止められていないか、止められたかを確かめられていない。
+    case suspected
+}
+
+/// メニュー、詳細の窓、総合診断に出す、なりすましの監視の状態。
+struct ARPShown: Equatable {
+    static let cutKey = "なりすましの疑いで通信を遮断しています"
+    static let releaseKey = "ルーターの交換や再起動など、心当たりがあるときは、ルーターが自分のものか確かめてから、メニューの「Air-Gap隔離を解除する」を押してください。心当たりがないときは、別のネットワークに移ってから解除してください。"
+    static let leaveKey = "直ちにネットワークから切断し、信頼できる接続に変更してください。"
+    static let unreadKey = "ルーターを確かめられません"
+    static let unreadAdviceKey = "ゲートウェイ(ルーター)を特定できず、確認できませんでした。ネットワークにつながっているか確かめて、もう一度診断してください。"
+    static let notComparedKey = "変化は見つかっていません(登録したルーターとの照合はしていません)"
+    static let notComparedAdviceKey = "比べる基準になる信頼済みのネットワークが登録されていないため、確認できませんでした。自宅など信頼できるネットワークを登録すると、次から確認できます。"
+
+    let warns: Bool
+    let text: String
+    /// 次にすること。正常なときはない。
+    let advice: String?
+    let unconfirmedReason: String?
+
+    /// 盾の印は、ルーターを見張れているときだけ付ける。
+    var menuTitle: String { warns ? text : (unconfirmedReason == "gateway_unknown" ? "ℹ️ " : "🛡️ ") + text }
 }
 
 final class ARPSpoofMonitor {
@@ -55,7 +113,7 @@ final class ARPSpoofMonitor {
     /// gateway's IP with a different MAC — i.e. spoofing.
     func inspectGateway(currentIP: String?, currentMAC: String?, currentSSID: String?, matchesTrustedBaseline: Bool = false) -> ARPMonitorStatus {
         guard let ip = currentIP, let mac = currentMAC else {
-            return ARPMonitorStatus(isSpoofingDetected: false, message: loc("正常（監視中）"), previousMAC: nil, currentMAC: nil, gatewayKnown: false, hadBaseline: false)
+            return ARPMonitorStatus(isSpoofingDetected: false, message: loc(ARPShown.unreadKey), previousMAC: nil, currentMAC: nil, gatewayKnown: false, hadBaseline: false)
         }
 
         // 「照合済み」と言えるのは、永続する信頼できる基準(登録済みの信頼ネットワークのゲートウェイMAC)と一致したときだけ。
@@ -84,7 +142,7 @@ final class ARPSpoofMonitor {
         lastObservedGatewayMAC = mac
         lastObservedSSID = currentSSID
         baselineLock.unlock()
-        return ARPMonitorStatus(isSpoofingDetected: false, message: loc("正常（スプーフィング未検知）"), previousMAC: nil, currentMAC: nil, gatewayKnown: true, hadBaseline: hadBaseline)
+        return ARPMonitorStatus(isSpoofingDetected: false, message: loc(hadBaseline ? "正常（スプーフィング未検知）" : ARPShown.notComparedKey), previousMAC: nil, currentMAC: nil, gatewayKnown: true, hadBaseline: hadBaseline)
     }
 
     /// Keeps the trusted gateway as the baseline (instead of adopting whatever is there now), for a release
@@ -95,6 +153,14 @@ final class ARPSpoofMonitor {
         lastObservedGatewayIP = gatewayIP
         lastObservedSSID = ssid
         baselineLock.unlock()
+    }
+
+    /// いまの基準。まだ何も見ていなければ nil。
+    var baseline: (ip: String, mac: String, ssid: String?)? {
+        baselineLock.lock()
+        defer { baselineLock.unlock() }
+        guard let ip = lastObservedGatewayIP, let mac = lastObservedGatewayMAC else { return nil }
+        return (ip, mac, lastObservedSSID)
     }
 
     /// True when the baseline for this gateway address is a different hardware address than `mac`: what is

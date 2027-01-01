@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -14,7 +14,7 @@ import Foundation
 enum PortAnomalyStatusReader {
     private static let enabledKey = "RoamSwitch.PortAnomalyGuardEnabled"
     private static let baselineCapturedKey = "RoamSwitch.PortAnomalyGuard.BaselineCapturedV2"
-    private static let autoIsolatedPortsKey = "RoamSwitch.PortAnomalyGuard.AutoIsolatedPorts"
+    private static let autoIsolatedPortsKey = "RoamSwitch.PortAnomalyGuard.AutoIsolatedPorts" // `PortBlocks.portsKey`: 遮断できたと確かめたものだけ
     private static let persistedIncidentsKey = "RoamSwitch.PortAnomalyGuard.RecentIncidentsV1"
 
     /// `defaults` must be the app's real shared preferences domain — see

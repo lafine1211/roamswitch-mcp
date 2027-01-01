@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -75,7 +75,8 @@ enum NodeRuntimeScan {
         let keep = 160
         var carry = Data()
         while true {
-            guard let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return nil }
+            // 読んだ分をその都度解放する(解放しないと、読み終わるまでファイル全体がメモリに残る)。
+            guard let chunk = autoreleasepool(invoking: { try? handle.read(upToCount: 1 << 20) }), !chunk.isEmpty else { return nil }
             var window = carry
             window.append(chunk)
             var from = window.startIndex
@@ -110,7 +111,7 @@ enum NodeRuntimeScan {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: file),
               (attrs[.type] as? FileAttributeType) == .typeRegular,
               let size = attrs[.size] as? UInt64, size <= maxBinaryBytes,
-              let h = FileHandle(forReadingAtPath: file) else { return nil }
+              let h = RegularFile.openForReading(atPath: file) else { return nil }
         defer { try? h.close() }
         return versionFromBinary(h)
     }

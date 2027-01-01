@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -124,6 +124,8 @@ enum RansomwareSnapshotStatusReader {
         var recordsUnreadable = false
         /// The last check of the recovery snapshots (nil until one ran).
         var verification: SnapshotVerificationRecord? = nil
+        /// false: `tmutil` から一覧を取れず、`exists` は保存されていた値のまま。
+        var existsRechecked = true
     }
 
     /// `presentIDs` is injectable so tests never touch the real snapshots.
@@ -142,7 +144,8 @@ enum RansomwareSnapshotStatusReader {
             retentionMode: RansomwareSnapshotPolicy.isRetentionMode(checked, now: now),
             lastFailure: RansomwareSnapshotFailureStore.read(defaults: defaults),
             recordsUnreadable: read.isUnreadable,
-            verification: RansomwareSnapshotVerificationStore.read(defaults: defaults)
+            verification: RansomwareSnapshotVerificationStore.read(defaults: defaults),
+            existsRechecked: presentIDs != nil
         )
     }
 }

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -51,6 +51,9 @@ enum TimedProcess {
                     input: Data? = nil, mergeStderr: Bool = false,
                     timeout: TimeInterval, outputLimit: Int = 8 << 20, stderrLimit: Int = TimedProcess.stderrKeep,
                     grace: TimeInterval = 1.0, onLaunch: ((Int32) -> Void)? = nil) -> Result? {
+        #if TEST_BUILD
+        if Thread.isMainThread { onMainThreadCall?(path) }
+        #endif
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = arguments
@@ -208,3 +211,10 @@ extension TimedProcess {
         return MergedResult(text: r.stdoutText, status: r.status, timedOut: false, truncated: r.truncated, couldNotStart: false)
     }
 }
+
+#if TEST_BUILD
+extension TimedProcess {
+    /// 試験のビルドだけ。`run` が画面の処理から呼ばれたときに、試験へ知らせる(`SystemCommand.run` もここを通る)。
+    nonisolated(unsafe) static var onMainThreadCall: ((String) -> Void)?
+}
+#endif

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.17 (build 253).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.18 (build 254).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -187,7 +187,7 @@ enum ContainerVersionCheck {
     /// The containers out of the JSON of `docker inspect <ids>`. Unreadable entries are skipped. Only `allowedEnv` is read out of
     /// `Config.Env`; the rest of it is never copied.
     nonisolated static func parseInspect(_ data: Data) -> [Container] {
-        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        guard let arr = (try? OutsideJSON.object(with: data)) as? [[String: Any]] else { return [] }
         var out: [Container] = []
         for c in arr {
             guard let id = c["Id"] as? String else { continue }
