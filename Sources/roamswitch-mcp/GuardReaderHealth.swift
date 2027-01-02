@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.20 (build 256).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -722,6 +722,8 @@ public final class GuardReaderHealthRecorder {
         self.source = source
         self.persist = persist
         var h = prior ?? GuardReaderHealth()
+        // 前の版は、ここに別の数を入れていた。この入力は、ファイルの一部だけを調べることはない。
+        if source == "ransomwareEntropyFSEvents", h.filesTruncated != nil { h.filesTruncated = 0 }
         if poweredOff { h.markPoweredOff(now: now) } else { h.markLostWhileProcessWasDown(now: now) }
         health = h
         if prior != nil { persist(source, h); lastWriteAt = now }

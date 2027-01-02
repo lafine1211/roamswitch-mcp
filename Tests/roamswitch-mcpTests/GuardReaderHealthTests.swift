@@ -1,4 +1,4 @@
-// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.20 (build 256). Do not edit here; see SYNC.md.
+// Mirrored from RoamSwitchTests/ — RoamSwitch 2.4.21 (build 260). Do not edit here; see SYNC.md.
 
 import XCTest
 @testable import roamswitch_mcp
@@ -290,6 +290,26 @@ final class GuardReaderHealthTests: XCTestCase {
         // The watch itself failing still wins.
         var failed = healthy(); failed.markUnreadable(reason: "watch_failed", now: now - 1)
         XCTAssertEqual(GuardReaderHealthStore.guardLiveState(guardKey: key, enabledInSettings: true, records: ["webMailDownloadFSEvents": failed, "staticSignatureScan": clean], now: now), "off")
+    }
+
+    /// 前の版が残した数は、最初の起動で消える。ほかの入力と、読めなかったものの数は変えない。
+    func testACountLeftByAnEarlierVersionIsClearedAtTheFirstStart() throws {
+        let source = "ransomwareEntropyFSEvents", key = "ransomwareEntropyGuard"
+        XCTAssertTrue(GuardReaderHealthStore.sourceIDs(forGuard: key).contains(source))
+        func started(_ source: String, folders: Int) -> (GuardReaderHealth, saved: GuardReaderHealth?) {
+            var old = healthy(); old.setScanResult(filesUnreadable: 0, foldersUnreadable: folders, filesTruncated: 812, now: 100)
+            var saved: GuardReaderHealth?
+            let r = GuardReaderHealthRecorder(source: source, prior: old, now: 200, poweredOff: true) { saved = $1 }
+            r.update(now: 201, force: true) { h, now in h.markStarted(now: now) }
+            return (r.snapshot, saved)
+        }
+        func state(_ h: GuardReaderHealth) -> String { GuardReaderHealthStore.guardLiveState(guardKey: key, enabledInSettings: true, records: [source: h], now: 90_000_000) }
+        let clean = started(source, folders: 0)
+        XCTAssertEqual(clean.0.filesTruncated, 0)
+        XCTAssertEqual(clean.saved?.filesTruncated, 0)
+        XCTAssertEqual(state(clean.0), "on")
+        XCTAssertEqual(state(started(source, folders: 1).0), "partial", "読めないフォルダーがある")
+        XCTAssertEqual(started("webRuleFolderScan", folders: 0).0.filesTruncated, 812)
     }
 
     /// 切って入れ直すと、名前のない件数は数え直す。名前のあるもの、動いたままのもの、アプリの起動し直しでは消さない。
