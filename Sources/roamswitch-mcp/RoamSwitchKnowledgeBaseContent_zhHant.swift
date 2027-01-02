@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 USB 儲存裝置已以唯讀方式掛載 / 🔌 自動阻擋非法 USB 儲存裝置",
+                title: "🔒 USB 儲存裝置已以唯讀方式掛載 / 🔌 已退出未獲允許的 USB 儲存裝置",
                 summary: "顯示於一個不在允許清單中的 USB 隨身碟或外接硬碟被接上，並因系統延伸功能未執行而以唯讀方式掛載等待您核准，或已被退出時。",
                 details: """
                 • 原因：接上了未註冊的儲存裝置。此機制可防止資料竊取與惡意檔案被帶入。
-                • 自動防禦：顯示「是否允許 USB 儲存裝置「…」？」對話框，在您回答之前不會掛載（系統延伸功能未執行時，以唯讀方式重新掛載）。若選擇「退出」，會退出裝置並發出「自動阻擋非法 USB 儲存裝置」通知。
+                • 自動防禦：顯示「是否允許 USB 儲存裝置「…」？」對話框，在您回答之前不會掛載（系統延伸功能未執行時，以唯讀方式重新掛載）。若選擇「退出」，會退出裝置並發出「已退出未獲允許的 USB 儲存裝置」通知。
                 """,
                 recommendation: """
                 1. 若是您自己的裝置，請選擇「允許讀寫」或「以唯讀方式允許」。它會被加入允許清單，下次接上時會自動套用。

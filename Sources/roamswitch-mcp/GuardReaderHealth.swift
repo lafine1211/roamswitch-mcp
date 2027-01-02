@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -127,6 +127,8 @@ public struct GuardReaderHealth: Codable, Equatable {
     public var lastDownAt: Double?
     /// Mac の電源が切れていた時間のあとで、まだ読み始めていない。途切れとして数えていないので、このまま読めなければ、そこから数える。
     public var awaitingStart: Bool?
+    /// `reason` は、読めないのではなく、見張る対象がないこと(`markWithoutTarget`)。
+    public var withoutTarget: Bool?
     /// The source cannot be read right now.
     public var unreadable = false
     /// `reader_not_running`, `start_refused`, `launch_failed`, `too_many_restarts`, `permission`, `tool_missing`,
@@ -169,7 +171,7 @@ public struct GuardReaderHealth: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case gapsWhileDown, lastDownAt, awaitingStart
+        case gapsWhileDown, lastDownAt, awaitingStart, withoutTarget
         case active, restarts, lastRestartAt, gaps, lastGapAt, inGap, unreadable, reason, linesDropped, oversizeDropped, lastDropAt
         case filesUnreadable, filesUnreadableAt, foldersUnreadable, filesTruncated, scopeLimited, foldersNotFinished, readLimited, readLimitedAt, skippedSamples, updatedAt
     }
@@ -185,6 +187,7 @@ public struct GuardReaderHealth: Codable, Equatable {
         gapsWhileDown = try c.decodeIfPresent(Int.self, forKey: .gapsWhileDown)
         lastDownAt = try c.decodeIfPresent(Double.self, forKey: .lastDownAt)
         awaitingStart = try c.decodeIfPresent(Bool.self, forKey: .awaitingStart)
+        withoutTarget = try c.decodeIfPresent(Bool.self, forKey: .withoutTarget)
         unreadable = try c.decodeIfPresent(Bool.self, forKey: .unreadable) ?? false
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         linesDropped = try c.decodeIfPresent(UInt64.self, forKey: .linesDropped)
@@ -229,6 +232,7 @@ public struct GuardReaderHealth: Codable, Equatable {
         active = true
         inGap = false
         awaitingStart = nil
+        withoutTarget = nil
         unreadable = false
         reason = nil
         updatedAt = now
@@ -252,6 +256,7 @@ public struct GuardReaderHealth: Codable, Equatable {
     public mutating func markUnreadable(reason: String, now: Double) {
         active = true
         unreadable = true
+        withoutTarget = nil
         self.reason = reason
         if Self.withoutGaps.contains(reason) { forgetGaps() } else { openGap(at: now) }
         updatedAt = now
@@ -263,6 +268,22 @@ public struct GuardReaderHealth: Codable, Equatable {
     /// ClamAV の検査が失敗している。ほかの検査は動いているので、途切れとしては数えない。
     public static let clamScanFailed = "clamav_scan_failed"
     private static let withoutGaps: Set<String> = [nothingToWatch, clamScanFailed]
+
+    public static let logNotFound = "log_not_found"
+    public static let sourceMissing = "source_missing"
+    /// 見張る対象が、いまこの Mac にない。まだ読み始めていなければ、読めなかった時間はないので、途切れとして数えない。読んでいたものが
+    /// なくなったときは、途切れとして数える。どちらでも、前の途切れの記録は残す。
+    public mutating func markWithoutTarget(reason: String, now: Double) {
+        if active, !unreadable, !inGap { openGap(at: now) }
+        active = true
+        unreadable = true
+        self.reason = reason
+        withoutTarget = true
+        updatedAt = now
+    }
+
+    /// 最後の記録が「見張る対象がない」だった。前の版の記録には印がないので、この理由だけを使う見張りは理由で見分ける。
+    private var hadNoTarget: Bool { unreadable && (withoutTarget == true || reason == Self.logNotFound) }
 
     /// 途切れと再起動の数を、ないものに戻す(以前の版は、対象がないままアプリを開くたびに 1 回ずつ数えていた)。
     private mutating func forgetGaps() {
@@ -281,6 +302,7 @@ public struct GuardReaderHealth: Codable, Equatable {
         active = false
         inGap = false
         awaitingStart = nil
+        withoutTarget = nil
         unreadable = false
         reason = nil
         updatedAt = now
@@ -372,6 +394,7 @@ public struct GuardReaderHealth: Codable, Equatable {
     public mutating func markLostWhileProcessWasDown(now: Double) {
         guard active else { return }
         if unreadable, let reason, Self.withoutGaps.contains(reason) { forgetGaps(); return }
+        guard !hadNoTarget else { return }
         gaps += 1
         lastGapAt = updatedAt > 0 ? updatedAt : now
         gapsWhileDown = (gapsWhileDown ?? 0) + 1
@@ -388,6 +411,7 @@ public struct GuardReaderHealth: Codable, Equatable {
     public mutating func markPoweredOff(now: Double) {
         guard active else { return }
         if unreadable, let reason, Self.withoutGaps.contains(reason) { forgetGaps(); return }
+        guard !hadNoTarget else { return }
         // 電源を切る前から読めていなかった途切れは、もう数えてある。
         if !inGap { awaitingStart = true }
         inGap = true
@@ -795,6 +819,15 @@ public enum PowerOffGap {
         }
     }
 
+    /// 前回アプリが動いていたときの最後の記録の時刻。電源を切るまでに終わりきれず、終了時刻を書けなかったときに使う。
+    /// アプリが起動の最初に、その記録を書き直す前に入れる。ほかのプロセスでは nil。
+    public static var lastSeenRunning: Double?
+
+    /// 前回終わった時刻。2 つあれば遅いほう。終了時刻のあとに動いていた記録があるなら、その終了時刻は前回のものではない。
+    static func stopTime(recorded: Double?, seenRunning: Double?) -> Double? {
+        [recorded, seenRunning].compactMap { $0 }.max()
+    }
+
     /// 終了とシャットダウンの記録の差の上限。
     static let maxStopToShutdown: Double = 120
     /// 起動からこのプロセスの開始までの上限。ログイン画面で待っていた時間は、動いていなかった時間として数える。
@@ -856,12 +889,13 @@ public enum PowerOffGap {
         let entries = boot.map { readEntries(before: $0) } ?? []
         let flushes = readFlushTimes()
         func found(_ list: [Entry]) -> Double? { boot.flatMap { shutdown(before: $0, newestFirst: list) } }
-        let evidence = Evidence(shutdownAt: found(merged(entries, flushes: flushes)), bootAt: boot, stoppedAt: readStop(), startedAt: processStart())
+        let evidence = Evidence(shutdownAt: found(merged(entries, flushes: flushes)), bootAt: boot, stoppedAt: stopTime(recorded: readStop(), seenRunning: lastSeenRunning),
+                                startedAt: processStart())
         let result = isPowerOffOnly(evidence)
         func text(_ v: Double?) -> String { v.map { String(Int($0)) } ?? "none" }
-        PublicLogText.log(String(format: "RoamSwitch: power-off check: shutdown=%@ (last=%@ shutdown_log=%@) boot=%@ stopped=%@ started=%@ power_off_only=%@", text(evidence.shutdownAt),
+        PublicLogText.log(String(format: "RoamSwitch: power-off check: shutdown=%@ (last=%@ shutdown_log=%@) boot=%@ stopped=%@ (running=%@) started=%@ power_off_only=%@", text(evidence.shutdownAt),
               text(found(entries)), text(flushes.filter { $0 <= (boot ?? 0) }.max()),
-              text(evidence.bootAt), text(evidence.stoppedAt), text(evidence.startedAt), result ? "yes" : "no"))
+              text(evidence.bootAt), text(evidence.stoppedAt), text(lastSeenRunning), text(evidence.startedAt), result ? "yes" : "no"))
         return result
     }()
 
@@ -889,6 +923,13 @@ public enum PowerOffGap {
     }
 
     // MARK: システムの記録
+
+    /// 今回の起動の直前に、macOS が正しく電源を切った記録。
+    static func beforeThisBoot() -> (shutdownAt: Double, bootAt: Double)? {
+        guard let boot = bootTime(),
+              let at = shutdown(before: boot, newestFirst: merged(readEntries(before: boot), flushes: readFlushTimes())) else { return nil }
+        return (at, boot)
+    }
 
     private static func bootTime() -> Double? {
         var tv = timeval()

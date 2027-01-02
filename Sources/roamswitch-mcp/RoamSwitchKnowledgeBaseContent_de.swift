@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 USB-Speicher schreibgeschützt eingebunden / 🔌 Unbefugten USB-Speicher automatisch blockiert",
+                title: "🔒 USB-Speicher schreibgeschützt eingebunden / 🔌 Nicht zugelassener USB-Speicher wurde ausgeworfen",
                 summary: "Wird angezeigt, wenn ein USB-Laufwerk oder externes Speichermedium, das nicht auf der Positivliste steht, angeschlossen und schreibgeschützt eingebunden wurde, während Ihre Genehmigung aussteht, weil die Systemerweiterung nicht läuft, oder wenn es ausgeworfen wurde.",
                 details: """
                 • Ursache: Es wurde ein nicht registriertes Speichergerät angeschlossen. Dies verhindert Datendiebstahl und das Einschleusen bösartiger Dateien.
-                • Automatische Abwehr: Der Dialog „USB-Speicher „…“ zulassen?“ erscheint, und bis zu Ihrer Antwort wird das Gerät nicht eingebunden (läuft die Systemerweiterung nicht, wird es schreibgeschützt neu eingebunden). Bei „Auswerfen“ wird das Gerät ausgeworfen und „Unbefugten USB-Speicher automatisch blockiert“ gemeldet.
+                • Automatische Abwehr: Der Dialog „USB-Speicher „…“ zulassen?“ erscheint, und bis zu Ihrer Antwort wird das Gerät nicht eingebunden (läuft die Systemerweiterung nicht, wird es schreibgeschützt neu eingebunden). Bei „Auswerfen“ wird das Gerät ausgeworfen und „Nicht zugelassener USB-Speicher wurde ausgeworfen“ gemeldet.
                 """,
                 recommendation: """
                 1. Handelt es sich um Ihr Gerät, wählen Sie „Lesen/Schreiben zulassen“ oder „Schreibgeschützt zulassen“. Es wird auf die Positivliste gesetzt und beim nächsten Mal automatisch angewendet.

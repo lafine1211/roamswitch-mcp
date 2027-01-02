@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 Armazenamento USB montado só de leitura / 🔌 Armazenamento USB não autorizado bloqueado automaticamente",
+                title: "🔒 Armazenamento USB montado só de leitura / 🔌 Armazenamento USB não permitido ejetado",
                 summary: "Aparece quando uma unidade USB ou disco externo fora da lista de permissões é ligado e foi montado só de leitura à espera da sua aprovação porque a extensão do sistema não está em execução, ou foi ejetado.",
                 details: """
                 • Causa: foi ligado um dispositivo de armazenamento não registado. Isto evita o roubo de dados e a introdução de ficheiros maliciosos.
-                • Defesa automática: aparece a caixa de diálogo «Permitir o armazenamento USB «…»?» e o dispositivo não é montado até responder (se a extensão do sistema não estiver em execução, volta a ser montado só de leitura). Escolher Ejetar ejeta-o e envia «Armazenamento USB não autorizado bloqueado automaticamente».
+                • Defesa automática: aparece a caixa de diálogo «Permitir o armazenamento USB «…»?» e o dispositivo não é montado até responder (se a extensão do sistema não estiver em execução, volta a ser montado só de leitura). Escolher Ejetar ejeta-o e envia «Armazenamento USB não permitido ejetado».
                 """,
                 recommendation: """
                 1. Se for o seu dispositivo, escolha «Permitir leitura/escrita» ou «Permitir só de leitura». Será adicionado à lista de permissões e aplicado automaticamente da próxima vez.

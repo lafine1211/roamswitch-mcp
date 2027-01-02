@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 USB 저장장치를 읽기 전용으로 마운트함 / 🔌 무단 USB 저장장치 자동 차단",
+                title: "🔒 USB 저장장치를 읽기 전용으로 마운트함 / 🔌 허용하지 않은 USB 저장장치를 꺼냈습니다",
                 summary: "허용 목록에 없는 USB 드라이브나 외장 디스크가 연결되었을 때, 시스템 확장이 실행 중이 아니어서 승인을 기다리며 읽기 전용으로 마운트되었거나 꺼내졌으면 표시됩니다.",
                 details: """
                 • 원인: 등록되지 않은 저장장치가 연결되었습니다. 데이터 탈취와 악성 파일 유입을 방지합니다.
-                • 자동 방어: "USB 저장장치 '…'을(를) 허용하시겠습니까?" 대화상자가 표시되고, 답할 때까지 마운트되지 않습니다(시스템 확장이 실행 중이 아니면 읽기 전용으로 다시 마운트됩니다). 꺼내기를 선택하면 즉시 꺼내지고 "무단 USB 저장장치 자동 차단" 알림이 발송됩니다.
+                • 자동 방어: "USB 저장장치 '…'을(를) 허용하시겠습니까?" 대화상자가 표시되고, 답할 때까지 마운트되지 않습니다(시스템 확장이 실행 중이 아니면 읽기 전용으로 다시 마운트됩니다). 꺼내기를 선택하면 즉시 꺼내지고 "허용하지 않은 USB 저장장치를 꺼냈습니다" 알림이 발송됩니다.
                 """,
                 recommendation: """
                 1. 본인의 기기라면 "읽기·쓰기 허용" 또는 "읽기 전용으로 허용"을 선택하세요. 허용 목록에 추가되어 다음번에는 자동으로 적용됩니다.

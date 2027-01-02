@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 Archiviazione USB montata in sola lettura / 🔌 Archiviazione USB non autorizzata bloccata automaticamente",
+                title: "🔒 Archiviazione USB montata in sola lettura / 🔌 Archivio USB non consentito espulso",
                 summary: "Appare quando un'unità USB o un disco esterno non presente nella lista consentiti viene collegato ed è stato montato in sola lettura in attesa della tua approvazione perché l'estensione di sistema non è in esecuzione, oppure è stato espulso.",
                 details: """
                 • Causa: è stato collegato un dispositivo di archiviazione non registrato. Questo previene il furto di dati e l'introduzione di file dannosi.
-                • Difesa automatica: appare la finestra di dialogo «Consentire l'archiviazione USB «…»?» e il dispositivo non viene montato finché non rispondi (se l'estensione di sistema non è in esecuzione, viene rimontato in sola lettura). Scegliendo Espelli, il dispositivo viene espulso e viene inviato «Archiviazione USB non autorizzata bloccata automaticamente».
+                • Difesa automatica: appare la finestra di dialogo «Consentire l'archiviazione USB «…»?» e il dispositivo non viene montato finché non rispondi (se l'estensione di sistema non è in esecuzione, viene rimontato in sola lettura). Scegliendo Espelli, il dispositivo viene espulso e viene inviato «Archivio USB non consentito espulso».
                 """,
                 recommendation: """
                 1. Se è il tuo dispositivo, scegli «Consenti lettura-scrittura» oppure «Consenti in sola lettura». Verrà aggiunto alla lista consentiti e applicato automaticamente la prossima volta.

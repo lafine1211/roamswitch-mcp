@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 Stockage USB monté en lecture seule / 🔌 Stockage USB non autorisé bloqué automatiquement",
+                title: "🔒 Stockage USB monté en lecture seule / 🔌 Stockage USB non autorisé éjecté",
                 summary: "Affichée lorsqu'un lecteur USB ou un disque externe absent de la liste d'autorisation est branché et a été monté en lecture seule en attendant votre approbation parce que l'extension système ne fonctionne pas, ou a été éjecté.",
                 details: """
                 • Cause : un appareil de stockage non enregistré a été branché. Cela empêche le vol de données et l'introduction de fichiers malveillants.
-                • Défense automatique : la boîte de dialogue « Autoriser le stockage USB « … » ? » s'affiche et l'appareil n'est pas monté tant que vous n'avez pas répondu (si l'extension système ne fonctionne pas, il est remonté en lecture seule). Choisir Éjecter l'éjecte et envoie « Stockage USB non autorisé bloqué automatiquement ».
+                • Défense automatique : la boîte de dialogue « Autoriser le stockage USB « … » ? » s'affiche et l'appareil n'est pas monté tant que vous n'avez pas répondu (si l'extension système ne fonctionne pas, il est remonté en lecture seule). Choisir Éjecter l'éjecte et envoie « Stockage USB non autorisé éjecté ».
                 """,
                 recommendation: """
                 1. S'il s'agit de votre appareil, choisissez « Autoriser en lecture-écriture » ou « Autoriser en lecture seule ». Il sera ajouté à la liste d'autorisation et appliqué automatiquement la prochaine fois.

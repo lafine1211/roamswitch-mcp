@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 已将 USB 存储设备以只读方式挂载 / 🔌 自动阻止非法 USB 存储设备",
+                title: "🔒 已将 USB 存储设备以只读方式挂载 / 🔌 已弹出未获允许的 USB 存储设备",
                 summary: "当连接了不在允许列表中的 U 盘或外部存储设备，因系统扩展未运行而以只读方式挂载并请求批准，或已将其弹出时发出的通知。",
                 details: """
                 • 触发原因：连接了未注册的存储设备。用于防止非法外传数据或带入恶意文件。
-                • 自动防御：显示「是否允许 USB 存储设备“…”？」对话框，在您回答之前不会挂载（系统扩展未运行时，以只读方式重新挂载）。选择「退出」后会弹出设备并发出「自动阻止非法 USB 存储设备」通知。
+                • 自动防御：显示「是否允许 USB 存储设备“…”？」对话框，在您回答之前不会挂载（系统扩展未运行时，以只读方式重新挂载）。选择「退出」后会弹出设备并发出「已弹出未获允许的 USB 存储设备」通知。
                 """,
                 recommendation: """
                 1. 如果是您自己的设备，请选择「允许读写」或「以只读方式允许」。该设备将加入允许列表，下次起自动应用。

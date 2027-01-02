@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 Almacenamiento USB montado como solo lectura / 🔌 Almacenamiento USB no autorizado bloqueado automáticamente",
+                title: "🔒 Almacenamiento USB montado como solo lectura / 🔌 Se ha expulsado un almacenamiento USB no permitido",
                 summary: "Aparece cuando se conecta una unidad USB o un disco externo que no está en la lista de permitidos y se ha montado como solo lectura a la espera de tu aprobación porque la extensión del sistema no está en ejecución, o ha sido expulsado.",
                 details: """
                 • Causa: se conectó un dispositivo de almacenamiento no registrado. Esto evita el robo de datos y la introducción de archivos maliciosos.
-                • Defensa automática: aparece el diálogo «¿Permitir el almacenamiento USB «…»?» y el dispositivo no se monta hasta que respondas (si la extensión del sistema no está en ejecución, se vuelve a montar como solo lectura). Elegir Expulsar lo expulsa y envía «Almacenamiento USB no autorizado bloqueado automáticamente».
+                • Defensa automática: aparece el diálogo «¿Permitir el almacenamiento USB «…»?» y el dispositivo no se monta hasta que respondas (si la extensión del sistema no está en ejecución, se vuelve a montar como solo lectura). Elegir Expulsar lo expulsa y envía «Se ha expulsado un almacenamiento USB no permitido».
                 """,
                 recommendation: """
                 1. Si es tu dispositivo, elige «Permitir lectura y escritura» o «Permitir como solo lectura». Se añadirá a la lista de permitidos y se aplicará automáticamente la próxima vez.

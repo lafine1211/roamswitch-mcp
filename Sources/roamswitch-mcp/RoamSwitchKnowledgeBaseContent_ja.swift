@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1089,11 +1089,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 USBストレージを読み取り専用でマウント / 🔌 不正USBストレージを自動遮断",
+                title: "🔒 USBストレージを読み取り専用でマウント / 🔌 許可していないUSBストレージを取り出しました",
                 summary: "許可リストにないUSBメモリや外部ストレージが接続され、システム拡張が動いていないため読み取り専用でマウントして承認を求めている、または取り出した際の通知です。",
                 details: """
                 • 発生原因: 未登録のストレージデバイスの接続。データの不正な持ち出しや、悪意あるファイルの持ち込みを防ぎます。
-                • 自動防御: 「USBストレージ「…」を許可しますか？」ダイアログを表示し、答えるまではマウントしません（システム拡張が動いていないときは、読み取り専用で再マウントします）。「取り出す」を選ぶと取り出して「不正USBストレージを自動遮断」と通知します。
+                • 自動防御: 「USBストレージ「…」を許可しますか？」ダイアログを表示し、答えるまではマウントしません（システム拡張が動いていないときは、読み取り専用で再マウントします）。「取り出す」を選ぶと取り出して「許可していないUSBストレージを取り出しました」と通知します。
                 """,
                 recommendation: """
                 1. 自分のデバイスであれば「読み書きで許可」または「読み取り専用で許可」を選んでください。許可リストに登録され、次回から自動で適用されます。

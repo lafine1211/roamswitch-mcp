@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.21 (build 260).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1088,11 +1088,11 @@ extension RoamSwitchKnowledgeBase {
             ),
             LocalizedEntry(
                 id: "alert_untrusted_usb",
-                title: "🔒 Mounted USB Storage as Read-Only / 🔌 Automatically Blocked Unauthorized USB Storage",
+                title: "🔒 Mounted USB Storage as Read-Only / 🔌 Ejected USB storage that is not allowed",
                 summary: "Shown when a USB drive or external disk that isn't on the allowlist is connected and has been mounted read-only pending your approval because the system extension isn't running, or has been ejected.",
                 details: """
                 • Cause: an unregistered storage device was connected. This prevents data theft and malicious files being brought in.
-                • Automatic defense: an "Allow USB storage “…”?" dialog appears, and the device is not mounted until you answer (if the system extension isn't running, it is remounted read-only). Choosing Eject ejects it and sends "Automatically Blocked Unauthorized USB Storage".
+                • Automatic defense: an "Allow USB storage “…”?" dialog appears, and the device is not mounted until you answer (if the system extension isn't running, it is remounted read-only). Choosing Eject ejects it and sends "Ejected USB storage that is not allowed".
                 """,
                 recommendation: """
                 1. If it's your device, choose "Allow read-write" or "Allow as Read-Only". It's added to the allowlist and applied automatically next time.
