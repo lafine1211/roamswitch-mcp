@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.24 (build 264).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -145,9 +145,6 @@ public enum ProtectionPresetTable {
         proDefault("sshGuard", "SSHGuardEnabled", "SSH総当たりの検知と遮断", [true, true, true, true]),
         proDefault("ransomwareCanaryGuard", "RansomwareCanaryGuardEnabled", "ランサムウェアおとりファイル検知", [true, true, true, true]),
         proDefault("ransomwareEntropyGuard", "RansomwareEntropyGuardEnabled", "汎用ランサムウェア検知(エントロピー解析)", [false, true, true, true]),
-        // The set-evidence rule records, it does not freeze (shadow). Only the light preset turns it off; no preset writes enforce.
-        row("setEvidenceMode", "RansomwareSetEvidenceMode", "ファイル集合単位のランサムウェア判定(記録のみ)", unset: .string("shadow"),
-            strs(["off", "shadow", "shadow", "shadow"]), allowed: strs(["off", "shadow", "enforce"])),
         proDefault("credentialHoneytokenGuard", "CredentialHoneytokenGuardEnabled", "認証情報ハニートークン", [true, true, true, true]),
         optIn("browserCredentialWatchGuard", "BrowserCredentialWatchGuardEnabled", "ブラウザ認証情報アクセス監視", [false, false, false, true],
               risks: [.falsePositive], warning: "バックアップ、同期、パスワード管理ツールのインポートでも通知が出ます。"),

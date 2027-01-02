@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.24 (build 264).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -128,7 +128,7 @@ final class QuarantineManager {
         let quarantinedFileName: String
         let threatName: String
         let quarantinedAt: Date
-        /// 隔離前のパーミッション(下位9bit)。復元時に戻す。古い記録には無い(nil → 0644)。
+        /// 隔離前のパーミッション(下位9bit)。復元時に戻す。古い記録には無い(nil → 0600)。
         var originalPermissions: Int? = nil
         /// Which protection moved it (`QuarantineSource`). Older records have none.
         var source: String? = nil
@@ -389,10 +389,10 @@ final class QuarantineManager {
         do {
             let originalDir = (file.originalPath as NSString).deletingLastPathComponent
             try fileManager.createDirectory(atPath: originalDir, withIntermediateDirectories: true)
-            // 記録してある元のパーミッションへ戻す(記録が無い古い隔離は 0644)。setuid/setgid は付けない。
+            // 記録してある元のパーミッションへ戻す(記録がなければ、持ち主だけが読み書きできる 0600)。setuid/setgid は付けない。
             let fileName = (file.quarantinedPath as NSString).lastPathComponent
             let recorded = loadMetadata().first { $0.quarantinedFileName == fileName && $0.originalPath == file.originalPath }?.originalPermissions
-            try? fileManager.setAttributes([.posixPermissions: (recorded ?? 0o644) & 0o777], ofItemAtPath: file.quarantinedPath)
+            try? fileManager.setAttributes([.posixPermissions: (recorded ?? 0o600) & 0o777], ofItemAtPath: file.quarantinedPath)
             guard try Self.moveWithoutReplacing(file.quarantinedPath, to: file.originalPath) else {
                 try? fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.quarantinedPath)
                 return .failure(Self.destinationTaken)
