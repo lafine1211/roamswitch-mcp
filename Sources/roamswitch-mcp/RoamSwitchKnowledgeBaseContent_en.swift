@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1251,7 +1251,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Cause: a process such as ransomware trying to encrypt or destroy files in your user folders (or a simulation run).
                 • Automatic defense: all traffic cut plus Wi-Fi radio off, incoming SMB / Screen Sharing connections refused, and the suspected process paused (SIGSTOP). The emergency window shows whether the cutoff succeeded, the suspected process, and files that may have been affected. Remote Login (SSH) is left running during an isolation; pf's block on all traffic drops connections to it from other machines.
-                • The notice "Ransomware-like writes detected; the network was isolated" (shown by the rules that look at the pattern of writes, such as the entropy detection): in this version, these rules do not stop any process. Only the network is cut and you are notified, so the writing process may keep running. The pause above applies to the bait-file detection.
+                • The notice "Ransomware-like writes detected; the network was isolated", or "Activity that may be ransomware was detected" until the cut is confirmed (shown by the rules that look at the pattern of writes, such as the entropy detection): in this version, these rules do not stop any process. Only the network is cut and you are notified, so the writing process may keep running. The pause above applies to the bait-file detection.
                 """,
                 recommendation: """
                 1. Save your open work and quit every suspicious app.

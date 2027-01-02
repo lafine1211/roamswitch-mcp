@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -2234,8 +2234,11 @@ public enum MCPResponseFormatting {
         // Stored by the credential and decoy watches, the evidence capture and ClickFix (1.17.39: shown as the bare
         // token, "notified", "evidence_captured", to whoever read the timeline).
         case "notified": return loc("通知のみ（遮断は行わない）")
+        case "recorded", "create_only_recorded": return loc("履歴に記録のみ（通知なし）")
         case "evidence_captured": return loc("証拠を保存")
         case "cascade_decoy_deployed": return loc("追加のおとりを配置")
+        case "air_gap_confirmed": return loc("ネットワーク全遮断 (Air-Gap) を確認")
+        case "air_gap_unconfirmed": return loc("ネットワーク全遮断 (Air-Gap) を確かめられなかった")
         case "air_gap_failed": return loc("ネットワーク全遮断 (Air-Gap) に失敗")
         case "air_gap_recommended": return loc("ネットワーク全遮断 (Air-Gap) を推奨（自動の対応の上限）")
         // A ransomware detection while already isolated, and a pause the helper did not do or confirm (were shown as the token).

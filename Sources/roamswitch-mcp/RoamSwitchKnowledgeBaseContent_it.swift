@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Causa: un processo come un ransomware che tenta di cifrare o distruggere file nelle tue cartelle utente (oppure l'esecuzione di una simulazione).
                 • Difesa automatica: tutto il traffico interrotto più il Wi-Fi disattivato, connessioni in entrata SMB / Condivisione schermo rifiutate, e il processo sospetto messo in pausa (SIGSTOP). La finestra di emergenza mostra se l'interruzione è riuscita, il processo sospetto, e i file che potrebbero essere stati interessati. Il login remoto (SSH) resta attivo durante l'isolamento; il blocco totale di pf scarta le connessioni da altri computer.
-                • La notifica «Rilevate scritture simili a un ransomware; la rete è stata isolata» (per le regole che esaminano il modello di scrittura, come il rilevamento per entropia): in questa versione queste regole non fermano alcun processo. Viene interrotta solo la rete e ricevi una notifica, quindi il processo che scrive può continuare. La pausa descritta sopra riguarda il rilevamento tramite file esca.
+                • La notifica «Rilevate scritture simili a un ransomware; la rete è stata isolata» o, finché il blocco non è confermato, «Rilevata un’attività che potrebbe essere ransomware» (per le regole che esaminano il modello di scrittura, come il rilevamento per entropia): in questa versione queste regole non fermano alcun processo. Viene interrotta solo la rete e ricevi una notifica, quindi il processo che scrive può continuare. La pausa descritta sopra riguarda il rilevamento tramite file esca.
                 """,
                 recommendation: """
                 1. Salva il lavoro aperto e chiudi tutte le app sospette.

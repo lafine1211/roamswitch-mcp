@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • 原因：類似勒索軟體的程序試圖加密或破壞您使用者資料夾中的檔案（或執行模擬測試）。
                 • 自動防禦：切斷所有流量並關閉 Wi-Fi 無線電、拒絕來自外部的 SMB / 螢幕共享連線，並暫停（SIGSTOP）可疑程序。緊急視窗會顯示斷網是否成功、可疑程序，以及可能受影響的檔案。隔離期間遠端登入（SSH）不會停止，由 pf 的全面封鎖丟棄來自其他裝置的連線。
-                • 「偵測到類似勒索軟體的寫入，已隔離網路」通知（由熵分析等檢查寫入模式的規則觸發）：在此版本中，這些規則不會停止任何程序。只會切斷網路並發出通知，因此寫入檔案的程序可能仍在執行。上述暫停適用於誘餌檔案偵測。
+                • 「偵測到類似勒索軟體的寫入，已隔離網路」（確認切斷之前為「偵測到疑似勒索軟體的活動」）通知（由熵分析等檢查寫入模式的規則觸發）：在此版本中，這些規則不會停止任何程序。只會切斷網路並發出通知，因此寫入檔案的程序可能仍在執行。上述暫停適用於誘餌檔案偵測。
                 """,
                 recommendation: """
                 1. 儲存目前正在編輯的檔案，並結束所有可疑的應用程式。

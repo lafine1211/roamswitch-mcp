@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • 원인: 랜섬웨어와 같은 프로세스가 사용자 폴더의 파일을 암호화하거나 파괴하려고 시도했습니다(또는 시뮬레이션 실행).
                 • 자동 방어: 모든 트래픽 차단과 Wi-Fi 무선 끄기, SMB / 화면 공유로 들어오는 연결 거부, 의심 프로세스 정지(SIGSTOP)가 실행됩니다. 긴급 창에는 차단 성공 여부, 의심 프로세스, 영향을 받았을 수 있는 파일이 표시됩니다. 격리 중에도 원격 로그인(SSH)은 멈추지 않으며, pf의 전체 차단이 다른 기기에서 오는 연결을 버립니다.
-                • “랜섬웨어 같은 쓰기를 탐지해 통신을 격리했습니다” 알림(엔트로피 분석처럼 쓰기 패턴을 보는 규칙에서 표시): 이 버전에서 이 규칙들은 프로세스를 멈추지 않습니다. 네트워크 차단과 알림만 이루어지므로, 파일에 쓰는 프로세스가 계속 실행될 수 있습니다. 위의 일시 정지는 미끼 파일 탐지에 해당합니다.
+                • “랜섬웨어 같은 쓰기를 탐지해 통신을 격리했습니다” 또는 차단이 확인되기 전에는 “랜섬웨어로 의심되는 동작을 감지했습니다” 알림(엔트로피 분석처럼 쓰기 패턴을 보는 규칙에서 표시): 이 버전에서 이 규칙들은 프로세스를 멈추지 않습니다. 네트워크 차단과 알림만 이루어지므로, 파일에 쓰는 프로세스가 계속 실행될 수 있습니다. 위의 일시 정지는 미끼 파일 탐지에 해당합니다.
                 """,
                 recommendation: """
                 1. 작업 중이던 파일을 저장하고 의심스러운 앱을 모두 종료하세요.

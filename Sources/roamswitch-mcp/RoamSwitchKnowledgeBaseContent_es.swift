@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Causa: un proceso como un ransomware intentando cifrar o destruir archivos en tus carpetas de usuario (o la ejecución de una simulación).
                 • Defensa automática: se corta todo el tráfico y se desactiva el Wi-Fi, se rechazan las conexiones entrantes a SMB / Compartir pantalla, y el proceso sospechoso se pausa (SIGSTOP). La ventana de emergencia muestra si el corte tuvo éxito, el proceso sospechoso, y los archivos que podrían haberse visto afectados. La sesión remota (SSH) sigue activa durante el aislamiento; el bloqueo total de pf descarta las conexiones desde otros equipos.
-                • La notificación «Se detectaron escrituras de tipo ransomware; la red se aisló» (para las reglas que examinan el patrón de escritura, como la detección por entropía): en esta versión, estas reglas no detienen ningún proceso. Solo se corta la red y se le avisa, por lo que el proceso que escribe puede seguir en ejecución. La pausa descrita arriba corresponde a la detección por archivos señuelo.
+                • La notificación «Se detectaron escrituras de tipo ransomware; la red se aisló» o, mientras no se confirme el corte, «Se detectó actividad que podría ser ransomware» (para las reglas que examinan el patrón de escritura, como la detección por entropía): en esta versión, estas reglas no detienen ningún proceso. Solo se corta la red y se le avisa, por lo que el proceso que escribe puede seguir en ejecución. La pausa descrita arriba corresponde a la detección por archivos señuelo.
                 """,
                 recommendation: """
                 1. Guarda tu trabajo abierto y cierra todas las apps sospechosas.

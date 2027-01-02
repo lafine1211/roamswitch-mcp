@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Cause : un processus tel qu'un rançongiciel tentant de chiffrer ou de détruire des fichiers dans vos dossiers utilisateur (ou l'exécution d'une simulation).
                 • Défense automatique : tout le trafic coupé plus le Wi-Fi désactivé, connexions entrantes SMB / Partage d'écran refusées, et le processus suspect mis en pause (SIGSTOP). La fenêtre d'urgence montre si la coupure a réussi, le processus suspect, et les fichiers potentiellement affectés. La session à distance (SSH) reste active pendant l'isolement ; le blocage total de pf rejette les connexions venant d'autres machines.
-                • La notification « Écritures de type rançongiciel détectées ; le réseau a été isolé » (pour les règles qui examinent le motif d'écriture, comme la détection par entropie) : dans cette version, ces règles n'arrêtent aucun processus. Seul le réseau est coupé et vous êtes averti ; le processus qui écrit peut donc continuer. La mise en pause ci-dessus concerne la détection par fichiers leurres.
+                • La notification « Écritures de type rançongiciel détectées ; le réseau a été isolé » ou, tant que la coupure n’est pas confirmée, « Activité évoquant un rançongiciel détectée » (pour les règles qui examinent le motif d'écriture, comme la détection par entropie) : dans cette version, ces règles n'arrêtent aucun processus. Seul le réseau est coupé et vous êtes averti ; le processus qui écrit peut donc continuer. La mise en pause ci-dessus concerne la détection par fichiers leurres.
                 """,
                 recommendation: """
                 1. Enregistrez votre travail en cours et quittez toutes les apps suspectes.

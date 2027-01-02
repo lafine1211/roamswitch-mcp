@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -763,7 +763,7 @@ public enum ContainmentSummaryText {
         ContainmentSummaryCode("ransomware.set_evidence", ["files": String(files), "window": String(windowSecs), "root": root, "k": String(k), "stopped": "2"])
     }
     /// The record a ransomware detection leaves in a build whose ransomware rules stop no process.
-    public static let noFreezeNoteKey = "書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つからなかったため、プロセスは止めていません(Air-Gap で通信を止めました)。"
+    public static let noFreezeNoteKey = "書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つからなかったため、プロセスは止めていません。"
     /// 同じく止めていないが、連なりを読めず、あるかどうかを確かめられなかったとき。
     public static let noFreezeUnreadNoteKey = "書き込んだ処理とその親に、新しく置かれたコードがあるかを確かめられなかったため、プロセスは止めていません。アクティビティモニタで、知らないプロセスやスクリプトが動いていないかを確かめ、あれば終了してください。"
     public enum ClickFixPattern: String { case known, base64Osascript = "base64_osascript", base64PipeShell = "base64_pipe_shell",
@@ -806,7 +806,7 @@ public enum ContainmentSummaryText {
     static let endedWriterKey = "書き込んだ %1$@ (PID %2$@) は、検知の時点ですでに終わっていたため、一時停止できるプロセスはありませんでした。"
     static let unknownWriterKey = "書き込んだプログラムを拡張機能が特定できなかったため、一時停止したプロセスはありません。"
     static let noParentKey = "それを起動した親のプロセスも、すでに終わっていたか見つからなかったため、止めていません。"
-    static let notPausedActionKey = "通信は隔離しましたが、書き込むプロセスが動いている間は、この Mac の中のファイルの書き換えは止まりません。アクティビティモニタで、心当たりのないプロセスやスクリプトが動いていないか確かめ、あれば終了してください。影響を受けた可能性のあるファイルは、緊急画面で確認できます。安全を確認できたら、メニューバーの「Air-Gap隔離を解除する」で解除してください。"
+    static let notPausedActionKey = "通信を隔離しても、書き込むプロセスが動いている間は、この Mac の中のファイルの書き換えは止まりません。アクティビティモニタで、心当たりのないプロセスやスクリプトが動いていないか確かめ、あれば終了してください。影響を受けた可能性のあるファイルは、緊急画面で確認できます。安全を確認できたら、メニューバーの「Air-Gap隔離を解除する」で解除してください。"
     /// `pause` = `chain` (`RansomChainFreeze`): the writer's chain ran new unpackaged code in an attacker's place.
     static let chainPausedKey = "書き込んだ処理か、それを起動したプログラムに、パッケージに入っていない新しいコード %1$@ がありました(%2$@)。それを動かしていた %3$@ (PID %4$@) と、それが起動したプロセスを一時停止しました。"
     /// `pause` = `chain` with `stage` = `certain`: the two-stage stop's stage 1 (`RansomTwoStageStop`).
@@ -984,10 +984,10 @@ public enum ContainmentSummaryText {
             guard let files = a["files"].flatMap(Int.init), let window = a["window"].flatMap(Int.init), let root = a["root"], let k = a["k"].flatMap(Int.init) else { return nil }
             // Positional: the window and the threshold are not counts of files to group; the folder is a name.
             if a["stopped"] == "2" {
-                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、通信を隔離しました。書き込んだプログラムは止めていません(書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つかりませんでした)。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
+                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達しました。書き込んだプログラムは止めていません(書き込んだ処理とその親に、一時フォルダーやダウンロードなどに新しく置かれたコードは見つかりませんでした)。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
             }
             if a["stopped"] == "0" {
-                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達しましたが、書き込んだプログラムは特定できなかったため、止めたプログラムはありません。通信を隔離しました。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
+                return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達しましたが、書き込んだプログラムは特定できなかったため、止めたプログラムはありません。心当たりがなければ、通知の案内に従ってください", localeCode: lang), files, window, root, k)
             }
             return String(format: loc("保護するフォルダ %3$@ で、%1$d件のファイルが、元の内容がどこにも残らないまま、暗号化されたような内容に置き換わりました。%2$d秒の間に%4$d件に達したため、書き込んだプログラムを止めました。心当たりがなければ、そのままにして、通知の案内に従ってください。正当な作業なら、再開の手順で再開できます", localeCode: lang), files, window, root, k)
         case "ransomware.entropy_pairs":

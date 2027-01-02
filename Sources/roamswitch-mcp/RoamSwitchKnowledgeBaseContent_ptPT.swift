@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Causa: um processo como um ransomware a tentar cifrar ou destruir ficheiros nas suas pastas de utilizador (ou a execução de uma simulação).
                 • Defesa automática: todo o tráfego cortado mais o Wi-Fi desligado, as ligações de entrada ao SMB / Partilha de ecrã recusadas, e o processo suspeito colocado em pausa (SIGSTOP). A janela de emergência mostra se o corte foi bem-sucedido, o processo suspeito, e os ficheiros que possam ter sido afetados. O início de sessão remoto (SSH) continua ativo durante o isolamento; o bloqueio total do pf descarta as ligações vindas de outros computadores.
-                • A notificação «Detetadas escritas semelhantes a ransomware; a rede foi isolada» (para as regras que examinam o padrão de escrita, como a deteção por entropia): nesta versão, estas regras não param nenhum processo. Apenas a rede é cortada e é avisado, pelo que o processo que escreve pode continuar a correr. A pausa descrita acima aplica-se à deteção por ficheiros-isco.
+                • A notificação «Detetadas escritas semelhantes a ransomware; a rede foi isolada» ou, enquanto o corte não for confirmado, «Detetada atividade que pode ser ransomware» (para as regras que examinam o padrão de escrita, como a deteção por entropia): nesta versão, estas regras não param nenhum processo. Apenas a rede é cortada e é avisado, pelo que o processo que escreve pode continuar a correr. A pausa descrita acima aplica-se à deteção por ficheiros-isco.
                 """,
                 recommendation: """
                 1. Guarde o trabalho em curso e feche todas as apps suspeitas.

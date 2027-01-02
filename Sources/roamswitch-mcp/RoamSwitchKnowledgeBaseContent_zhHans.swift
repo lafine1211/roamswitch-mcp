@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • 触发原因：勒索软件等试图加密或破坏用户文件夹中文件的进程活动（或执行了模拟测试）。
                 • 自动防御：阻断所有收发＋关闭 Wi-Fi 无线，拒绝来自外部的 SMB / 屏幕共享连接，暂停可疑进程（SIGSTOP）。紧急弹窗中会显示阻断是否成功、可疑进程以及可能受影响的文件。隔离期间远程登录（SSH）不会停止，由 pf 的全面阻断丢弃来自其他设备的连接。
-                • “检测到类似勒索软件的写入，已隔离网络”通知（由熵分析等检查写入模式的规则触发）：在此版本中，这些规则不会停止任何进程。只会断开网络并发出通知，因此写入文件的进程可能仍在运行。上述暂停适用于诱饵文件检测。
+                • “检测到类似勒索软件的写入，已隔离网络”（确认切断之前为“检测到疑似勒索软件的活动”）通知（由熵分析等检查写入模式的规则触发）：在此版本中，这些规则不会停止任何进程。只会断开网络并发出通知，因此写入文件的进程可能仍在运行。上述暂停适用于诱饵文件检测。
                 """,
                 recommendation: """
                 1. 请保存正在编辑的文件，并退出所有可疑应用。

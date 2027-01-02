@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • 発生原因: ランサムウェアなど、ユーザーフォルダのファイルを暗号化・破壊しようとするプロセスの活動（またはシミュレーションの実行）。
                 • 自動防御: 送受信の全遮断＋Wi-Fi無線オフ、外からの SMB / 画面共有の接続の遮断、疑わしいプロセスの一時停止（SIGSTOP）。緊急モーダルに遮断の成否、疑わしいプロセス、影響を受けた可能性のあるファイルを表示します。隔離中もリモートログイン（SSH）は止めず、pfの全遮断が外からの接続を落とします。
-                • 「ランサムウェアのような書き込みを検知し、通信を隔離しました」の通知（エントロピー解析など、書き込みの形で見つける規則で出ます）: この版では、これらの規則はプロセスを止めません。通信の遮断と通知だけなので、書き込んだプロセスは動き続けていることがあります。上の一時停止は、おとりファイルの検知のときです。
+                • 「ランサムウェアのような書き込みを検知し、通信を隔離しました」または「ランサムウェアの疑いがある動きを検知しました」(遮断を確かめる前)の通知（エントロピー解析など、書き込みの形で見つける規則で出ます）: この版では、これらの規則はプロセスを止めません。通信の遮断と通知だけなので、書き込んだプロセスは動き続けていることがあります。上の一時停止は、おとりファイルの検知のときです。
                 """,
                 recommendation: """
                 1. 作業中のファイルを保存し、不審なアプリをすべて終了してください。

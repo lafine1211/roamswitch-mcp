@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.22 (build 262).
+// Mirrored from the RoamSwitch app source tree — RoamSwitch 2.4.23 (build 263).
 // The RoamSwitch app is the source of truth. Do NOT edit this copy: changes here
 // are not compiled into the shipping app and are overwritten on the next sync.
 // Regenerate with ./scripts/sync-from-roamswitch.sh — see SYNC.md.
@@ -1252,7 +1252,7 @@ extension RoamSwitchKnowledgeBase {
                 details: """
                 • Ursache: Ein Prozess wie Ransomware versuchte, Dateien in Ihren Benutzerordnern zu verschlüsseln oder zu zerstören (oder ein Simulationslauf).
                 • Automatische Abwehr: Sämtlicher Datenverkehr gekappt plus WLAN-Funk aus, eingehende SMB- / Bildschirmfreigabe-Verbindungen abgewiesen, verdächtiger Prozess pausiert (SIGSTOP). Das Notfallfenster zeigt, ob die Trennung erfolgreich war, den verdächtigen Prozess sowie möglicherweise betroffene Dateien. Die entfernte Anmeldung (SSH) läuft während der Isolation weiter; die vollständige Sperre in pf verwirft Verbindungen von anderen Geräten.
-                • Die Meldung „Ransomware-ähnliche Schreibvorgänge erkannt; das Netzwerk wurde isoliert“ (bei den Regeln, die das Schreibmuster prüfen, etwa die Entropie-Erkennung): In dieser Version halten diese Regeln keinen Prozess an. Es wird nur das Netzwerk gekappt und Sie werden benachrichtigt; der schreibende Prozess kann also weiterlaufen. Das Anhalten oben gilt für die Erkennung über Köderdateien.
+                • Die Meldung „Ransomware-ähnliche Schreibvorgänge erkannt; das Netzwerk wurde isoliert“ oder, solange die Trennung nicht bestätigt ist, „Mögliche Ransomware-Aktivität erkannt“ (bei den Regeln, die das Schreibmuster prüfen, etwa die Entropie-Erkennung): In dieser Version halten diese Regeln keinen Prozess an. Es wird nur das Netzwerk gekappt und Sie werden benachrichtigt; der schreibende Prozess kann also weiterlaufen. Das Anhalten oben gilt für die Erkennung über Köderdateien.
                 """,
                 recommendation: """
                 1. Speichern Sie offene Arbeiten und beenden Sie alle verdächtigen Apps.
